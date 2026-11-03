@@ -19,7 +19,7 @@ The build prompt assumes a repository that already holds a GTPyhop-style planner
 - A disk search (C: user profile and D:, depth 7) found no file containing `gtpyhop`, `FailureCertificate`, RT-PCR code, or the Groq proposer, apart from the chemistry prototype.
 - The only HTN code is `chemistry_lab_v3`. It is a different domain (titration and purification) built on the `gtpyhop==1.9.7` package, with a 4-stage validator and a Groq adapter.
 
-You chose **start fresh in `D:\btp`**. This plan therefore **rebuilds** Domain A from its written specification instead of porting code. That has three consequences you should know before approving:
+You chose **start fresh in `D:\btp`**, with **Domain C (the airport) first**. M1 builds only the shared core. The Domain A rebuild moves to milestone **ML**, after M7, and is skipped if the old code is recovered. The rebuild has three consequences you should know:
 
 1. **"Do not rewrite the laboratory domain; keep its existing tests passing"** cannot be met literally. There is no lab code and there are no lab tests. Domain A is rebuilt to the v1 description in the Further Work Proposal (§3.2 to §3.4, Tables 2 to 4), directly on the v3 interfaces.
 2. **The lab numbers already written down** (21 compound tasks, 39 methods, 58 primitives, Table 3: 230 actions, 70 observations, about 10^42 outcome combinations, 100/100 distinct plans, and "L0 to L18 verified by the reference proposer") **describe code we do not have.** The rebuilt lab must be re-measured, and the paper must quote the new numbers. Counts will match only if we copy the old structure exactly, which we cannot verify.
@@ -57,8 +57,8 @@ You chose **start fresh in `D:\btp`**. This plan therefore **rebuilds** Domain A
 | Validator | **Add** the v3 10-check validator | Keeps the prototype's principle: a proposal is pydantic data, nothing from the model is executed, and rollout happens on a copy. |
 | Proposals | **Change** | Proposals no longer name a method. They are ground action sequences for one pinned task instance. The compiler, not the model, makes methods. |
 | LLM backend | **Change** from Groq to a local OpenAI-compatible endpoint | One `httpx` client, profiles `dev` (Ollama) and `gpu` (vLLM). No API keys. |
-| Domain A (lab) | **Add** (rebuild) | Rebuilt to the v1 spec on the v3 interfaces. Every number lives in YAML. |
-| Domain B (warehouse) | **Add** a stub | Types, a few actions, W0 only. This is enough to prove the interfaces are domain-independent. |
+| Domain A (lab) | **Add** (rebuild) in milestone ML, after M7 | Rebuilt to the v1 spec on the v3 interfaces. Every number lives in YAML. |
+| Domain B (warehouse) | **Add** a stub in M1 | Types, a few actions, W0 only. It also serves as the test domain for the core, and proves the interfaces are domain-independent. |
 | Domain C (apron) | **Add** | The main work of M2, M7, M10 and M11. |
 | Everything else | **Add** | Scheduler, STNU, SimPy simulator, monitor, ladder, compiler, memory, retrieval, LLM, RL, experiments. |
 
@@ -456,7 +456,7 @@ Fleet counts for the v0 subset are half of the spec's full-scale counts, rounded
 
 ---
 
-## 3. Domain A rebuild (lab, v1 spec)
+## 3. Domain A rebuild (lab, v1 spec), milestone ML after M7
 
 **Workflow** (Further Work Proposal §3.2), every number in YAML:
 
@@ -492,7 +492,7 @@ Each entry gives the options and the chosen one. The choice is always the simple
 | # | Ambiguity | Options | Chosen |
 |---|---|---|---|
 | A1 | No repository exists | (i) recover the old repository; (ii) rebuild the lab from documents; (iii) treat the chemistry prototype as the lab | (ii), per your answer; (i) stays open (Section 9) |
-| A2 | Lab scope in M1 versus the v3 validator in M4 | Rebuild the old 8-check pipeline in M1, then replace it in M4; or build the lab model and planner-only L0 in M1, and verify lab repair families with the v3 validator in M4 | The second. No throwaway v2 code. The M4 gate becomes T1 to T10 **and** L1 to L18 on 20 instances each, with L8 and L18 stopping safely. |
+| A2 | When to rebuild the lab | In M1; or after the airport core | After M7, as milestone ML (your decision). It is built directly on the v3 validator, so there is no throwaway v2 code. |
 | A3 | "Main model with K samples, then the larger model", with up to 4 attempts per level | (a) 4 attempts each for main and large; (b) 4 attempts in total with a model schedule; (c) K main samples plus 1 large sample in each attempt | (b): `model_schedule: [main, main, large, large]` and `K` (default 4 for main, 1 for large), both config. Termination stays at 4 attempts × 3 levels. |
 | A4 | RL-1 reward when all 10 checks pass but the episode then fails | Treat as j = 11, giving 0.5; or as 0 | j = 11 gives 0.5. Unit-tested, and documented in `rl1_reward.py`. |
 | A5 | When a gap is "only temporal" (rung 3) | A gap classifier; or `plan(temporal=False)` succeeds | The planner test. It is deterministic and reuses the planner. |
@@ -520,13 +520,14 @@ Each milestone ends with the full test suite green, a report appended to `REPORT
 | M | Content | Gate (beyond green tests) |
 |---|---|---|
 | M0 | This PLAN.md | Your approval |
-| M1 | `pyproject` (uv, ruff, pytest, hypothesis); config loader with placeholders; seeding; trace hash; core (state with roles, actions, tasks, methods, planner, regression, rules registry); **Domain A rebuilt (model, generator, L0 planner-only executor)**; warehouse stub; **lab size report re-measured** | Planner and regression unit tests; L0 over 100 seeds; reproducibility hash test |
+| M1 | `pyproject` (uv, ruff, pytest, hypothesis); config loader with placeholders; seeding; trace hash; core (state with roles, actions, tasks, methods, planner, regression, rules registry); **warehouse stub as the core's test domain** (W0 planner-only) | Planner and regression unit and property tests; W0 over 20 seeds; reproducibility hash test |
 | M2 | Apron v0 (2.3): config models, rules C1 to C10 with pass and fail tests, task network, generator, T0 planner-only | T0 runs on 20 seeds with zero LLM calls |
 | M3 | CP-SAT scheduler, STNU DC check, SimPy engine with stochastic durations and MTBF, timing-deviation path | DC tests on textbook STNUs; reschedule on injected delays |
-| M4 | Validator v3 (10 checks; check 9 present but off until RAG-3); monitor (5 cases); ladder; certificate; escalation and safe stop; stub, fault, search and reference proposers; **stairs, buses, ambulifts**; T1 to T10 configs with traps | Reference completes T1 to T10 ×20; **L1 to L18 ×20 with L8 and L18 safe-stopping**; the fault injector never passes; traps hit their checks |
+| M4 | Validator v3 (10 checks; check 9 present but off until RAG-3); monitor (5 cases); ladder; certificate; escalation and safe stop; stub, fault, search and reference proposers; **stairs, buses, ambulifts**; T1 to T10 configs with traps | Reference completes T1 to T10 ×20; the fault injector never passes; traps hit their checks |
 | M5 | LLM client, profiles, schema builder, prompts, certificate gate | Gate tests (no certificate raises); schema tests; recorded-response tests with no server |
 | M6 | RAG-1 closure and rerank; RAG-2 memory index; compiler and memory | Closure completeness against exhaustive search on every family; refused-reuse counter |
 | M7 | Full apron scale; C11 to C25; T11 to T19; messages (MVT, LDM, PSM, A-CDM); servicing layout; staff; cost model | Size report over 100 instances (Table-3 protocol plus concurrency and travel share); T11 safe stop |
+| **ML** | **Domain A rebuilt (Section 3): model, generator, families L0 to L18; skipped if the old code is recovered** | **Reference completes L1 to L18 ×20 with L8 and L18 stopping safely; lab Table 3 re-measured** |
 | M8 | Experiment runner, registry, Parquet output, analysis (Wilson, McNemar, Wilcoxon, Holm, effect sizes) | Paired run of symbolic methods on a small grid |
 | M9 | RL-1 data, reward, SFT, DPO, GRPO scripts (TRL + LoRA), splits file | Reward unit tests; scripts dry-run on a tiny model (CPU) |
 | M10 | Stretch: T20 to T29, RAG-3 and check 9, RL-2 env and training, bandit | Shield test (1,000 steps, zero violations) |
@@ -576,8 +577,8 @@ The required tests, mapped to files:
 ## 9. Questions before M1
 
 1. **Old repository.** Can the COVID repository (or Suhani's copy) still be recovered? If so, put it in `D:\btp` and I will redo M0 against it. Otherwise I proceed with the rebuild in Section 3.
-2. **Lab rebuild scope.** Full L0 to L18 by M4 (recommended, since the paper needs all three domains), or L0 to L8 first with the rest after M7?
-3. **Package name.** Is `nshtn` acceptable?
+2. ~~**Lab rebuild scope.**~~ Decided: airport first; the lab is rebuilt in ML, after M7.
+3. **Package name.** `nshtn`, used from M1 unless you object.
 4. **Git.** I have initialised a local git repository in `D:\btp` and committed this plan as `M0: PLAN.md`. Nothing is pushed. Should I add a remote later?
 
 Model names and revisions in `configs/llm/*.yaml` stay `TODO` until you fill them in. They are not needed before M5.
