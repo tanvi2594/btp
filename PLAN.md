@@ -213,9 +213,10 @@ def relevance_closure(domain, state, task: TaskInstance, blocked: set[Literal], 
 
 ```python
 class RuleResult(BaseModel): ok: bool; rule_id: str; message: str = ""
-RuleFn = Callable[[State, GroundAction | None, RuleContext], RuleResult]
-@rule("C1", checks=(5, 8), shield=True)                  # registers in RULES, carries its id
-def c1_fuelling(s, a, ctx) -> RuleResult: ...
+RuleFn = Callable[[State, GroundAction | None, RuleContext], str | None]   # None = holds, else message
+@RULES.rule("C1", checks=(5, 8), shield=True)            # per-domain registry; Rule(...) returns RuleResult
+def c1_fuelling(s, a, ctx) -> str | None: ...
+# The subject is a plain GroundAction (name and args). A method guard gets GroundAction(task, method args).
 ```
 
 - **One function per rule ID.** The same function object is used in action guards (planner and check 5), invariants (check 8), the RL-2 masks (imported, never copied) and check 9's guard evaluation.

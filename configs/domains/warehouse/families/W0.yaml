@@ -1,0 +1,7 @@
+id: W0
+domain: warehouse
+description: Nothing goes wrong; only the random instance varies.
+handled_by: planner
+analogue: [L0, T0]
+traps: []
+faults: []
