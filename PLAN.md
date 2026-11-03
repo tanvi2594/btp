@@ -1,0 +1,583 @@
+# PLAN.md: Neuro-symbolic HTN repair, pipeline v3, Domain C (hub apron)
+
+Milestone M0. Status: **waiting for approval. No code has been written.**
+
+Sources read for this plan:
+
+- `Neuro-Symbolic HTN Repair Full Project Plan.pdf` (3 Nov 2026, 50 pp.), which is the full spec. The build prompt is its Section 13.
+- `BTP_Further_Work_Proposal.pdf`: the Domain A v1 workflow, Tables 2 to 4 (families L0 to L18) and the 8-check validator.
+- `BTP_COVID_HTN_LLM_Detailed_Report.pdf`: the mid-term 10-sample benchmark.
+- `chemistry_lab_v3.zip` (the same code is also in `suhani.zip`): the only HTN code on this machine.
+
+---
+
+## 0. The repository does not exist here
+
+The build prompt assumes a repository that already holds a GTPyhop-style planner, a COVID RT-PCR domain, a simulator, a monitor, an 8-check validator, an exhaustive reference proposer, a fault-injection proposer and a Groq LLM proposer. **None of it is on this machine.**
+
+- `D:\btp` was empty and is not a git repository.
+- A disk search (C: user profile and D:, depth 7) found no file containing `gtpyhop`, `FailureCertificate`, RT-PCR code, or the Groq proposer, apart from the chemistry prototype.
+- The only HTN code is `chemistry_lab_v3`. It is a different domain (titration and purification) built on the `gtpyhop==1.9.7` package, with a 4-stage validator and a Groq adapter.
+
+You chose **start fresh in `D:\btp`**. This plan therefore **rebuilds** Domain A from its written specification instead of porting code. That has three consequences you should know before approving:
+
+1. **"Do not rewrite the laboratory domain; keep its existing tests passing"** cannot be met literally. There is no lab code and there are no lab tests. Domain A is rebuilt to the v1 description in the Further Work Proposal (§3.2 to §3.4, Tables 2 to 4), directly on the v3 interfaces.
+2. **The lab numbers already written down** (21 compound tasks, 39 methods, 58 primitives, Table 3: 230 actions, 70 observations, about 10^42 outcome combinations, 100/100 distinct plans, and "L0 to L18 verified by the reference proposer") **describe code we do not have.** The rebuilt lab must be re-measured, and the paper must quote the new numbers. Counts will match only if we copy the old structure exactly, which we cannot verify.
+3. If the old repository can still be recovered (Suhani's machine, the IIT Delhi HPC, a GitHub remote), recovering it is cheaper than rebuilding the lab. Section 9 asks about this. Domain C and the v3 pipeline are unaffected either way.
+
+---
+
+## (a) Map of existing material
+
+| Source | What it gives us | Used for |
+|---|---|---|
+| Project plan PDF §3 (pipeline v3) | Ladder, certificate, ten checks, loop, formal statements | `repair/`, `llm/` |
+| Project plan PDF §4 to §7 (Domain C) | Infrastructure, fleets (unit counts per fleet), organisations, rules C1 to C25, families T0 to T44 with analogues, traps, hidden observations, size targets | `domains/apron/`, `configs/domains/apron/` |
+| Project plan PDF §8 to §11 | RAG-1/2/3, RL-1/2/3, local model stack, experiment protocol | `retrieval/`, `rl/`, `experiments/` |
+| Further Work Proposal §3 | Domain A v1: 24 specimens, accessioning, triage, pooling of 4, batches of 12, BSC1/BSC2, extractor, manual bench, TC1/TC2, cartridge analyser, 2 master-mix lots, Ct model, controls, genotyping (Ct ≤ 30), review, authorise, release, LIS, reserve kit | `domains/lab/` rebuild |
+| Further Work Proposal Table 4 | L0 to L18: what fails, the admissible response, who handles it; traps (restart on a hardware fault, reserve kit, voiding a batch, retracting a report) | `configs/domains/lab/families/` |
+| Further Work Proposal §4.3 | The old 8 checks and their order | Mapped onto checks 1 to 7 and 10 of v3 |
+| Further Work Proposal §5 | Warehouse W0 to W11, five custody rules | `domains/warehouse/` stub |
+| Mid-term report | 10-sample R1 to R10 scenarios | Not ported; superseded by v1 |
+| `chemistry_lab_v3/validator.py` | Proposals are data, rendered by trusted code, never `exec` of model text; sandbox rollout on a deep copy | Design idea kept (see (b)) |
+| `chemistry_lab_v3/task_registry.py` | Per-task allowed actions and argument roles | Replaced by typed schemas plus the RAG-1 closure |
+| `chemistry_lab_v3/llm_adapter.py` | Mock, Groq, unsafe and repair-demo adapters | The Groq adapter is dropped; the mock and unsafe ideas become the stub proposer and the fault injector |
+| `chemistry_lab_v3/controller.py`, `failure_monitor.py` | Single-shot propose, validate, replan loop | Superseded by monitor, ladder and controller |
+
+**Missing, and rebuilt from the spec:** the planner (with failure diagnosis), simulator, monitor, validator, reference proposer, fault injector and lab domain.
+
+---
+
+## (b) What we reuse, change or add
+
+| Area | Decision | Notes |
+|---|---|---|
+| HTN planner | **Add** our own (`core/planner.py`) | Not the `gtpyhop` package. The repair loop needs the failing task, its state, its parent chain and the methods tried, and needs declarative actions for regression and closure. The style stays GTPyhop-like: depth-first refinement with backtracking. |
+| Action model | **Change** from procedural to declarative | The chemistry prototype uses Python functions as operators. v3 needs `pre`, `add` and `del` literals (regression, closure, schema enums). Numeric and complex conditions become named rule guards. |
+| Validator | **Add** the v3 10-check validator | Keeps the prototype's principle: a proposal is pydantic data, nothing from the model is executed, and rollout happens on a copy. |
+| Proposals | **Change** | Proposals no longer name a method. They are ground action sequences for one pinned task instance. The compiler, not the model, makes methods. |
+| LLM backend | **Change** from Groq to a local OpenAI-compatible endpoint | One `httpx` client, profiles `dev` (Ollama) and `gpu` (vLLM). No API keys. |
+| Domain A (lab) | **Add** (rebuild) | Rebuilt to the v1 spec on the v3 interfaces. Every number lives in YAML. |
+| Domain B (warehouse) | **Add** a stub | Types, a few actions, W0 only. This is enough to prove the interfaces are domain-independent. |
+| Domain C (apron) | **Add** | The main work of M2, M7, M10 and M11. |
+| Everything else | **Add** | Scheduler, STNU, SimPy simulator, monitor, ladder, compiler, memory, retrieval, LLM, RL, experiments. |
+
+---
+
+## 1. Repository layout
+
+The package is named `nshtn` (an open question in Section 9). A single package under a `src/` layout avoids top-level names like `core` or `sim` that could clash with installed packages. YAML and corpus files sit at the repository root so they can be reviewed without reading code.
+
+```
+D:\btp
+├─ pyproject.toml            uv project; Python 3.11; extras: retrieval, rl, analysis
+├─ uv.lock
+├─ PLAN.md  REPORTS.md       REPORTS.md collects the end-of-milestone reports
+├─ src/nshtn/
+│  ├─ config.py              YAML loader, pydantic models, TODO-placeholder accounting
+│  ├─ seeding.py             named RNG streams from one root seed
+│  ├─ trace.py               episode event log, canonical JSON, sha256 trace hash
+│  ├─ core/   state.py actions.py tasks.py methods.py domain.py planner.py regression.py rules.py
+│  ├─ schedule/ cpsat.py stnu.py
+│  ├─ sim/    engine.py faults.py observations.py messages.py belief.py
+│  ├─ repair/ monitor.py ladder.py certificate.py validator.py compiler.py memory.py controller.py
+│  │          proposers/ base.py stub.py fault_injector.py search.py reference.py llm_local.py chain.py
+│  ├─ retrieval/ relevance.py rerank.py embed.py memory_index.py corpus.py
+│  ├─ llm/    client.py schemas.py prompts.py profiles.py
+│  ├─ domains/ lab/ warehouse/ apron/   (each: types.py actions.py methods.py rules.py generator.py families.py)
+│  ├─ rl/     rl1_data.py rl1_reward.py rl1_sft.py rl1_dpo.py rl1_grpo.py rl2_env.py rl2_train.py rl2_baselines.py
+│  └─ experiments/ runner.py registry.py analysis/ (stats.py tables.py figures.py size_report.py)
+├─ configs/
+│  ├─ llm/ dev.yaml gpu.yaml           model, revision and quantisation left as TODO for you
+│  ├─ domains/lab/ … families/L*.yaml
+│  ├─ domains/apron/ stands.yaml roads.yaml aircraft_types.yaml fleets.yaml orgs.yaml staff.yaml
+│  │                 traffic.yaml durations.yaml weather.yaml cost.yaml rules.yaml acdm.yaml
+│  │                 families/T*.yaml  test_days.yaml (M11)
+│  ├─ experiments/ *.yaml  splits.yaml (committed before any training)
+│  └─ repair.yaml                       d_max, k, budgets, attempts, escalation levels, K
+├─ corpus/apron/*.yaml  corpus/lab/*.yaml  corpus/warehouse/*.yaml
+└─ tests/  unit/ property/ families/ integration/   (no GPU, no network)
+```
+
+---
+
+## (c) Interfaces
+
+The signatures below are what M1 will freeze. Field names may still change in M1, but the shapes will not.
+
+### c1. Config (`config.py`)
+
+```python
+class Placeholder(BaseModel):            # a value we have no public source for yet
+    value: float | int | str
+    todo: str                            # e.g. "calibrate from Airbus A320 AC doc, turn-round chart"
+
+def load_config(path: Path, model: type[T]) -> T
+def todo_report(cfg: BaseModel) -> list[str]   # every Placeholder, with its YAML path
+```
+
+- Every Domain C number comes from YAML. YAML accepts either a plain value or `{value: …, todo: "…"}`.
+- The run banner prints the number of placeholders. With `strict_calibration: true`, a run refuses to start while any placeholder remains.
+- This is how "no invented operational facts" holds while the code still runs: the spec's defaults are used as is, and every number the spec does not give is a placeholder with a TODO.
+
+### c2. State and roles (`core/state.py`)
+
+```python
+class Role(StrEnum): RESOURCE, CUSTODIAN, COMMITTED_ITEM, DEADLINE, LOCATION, CERTIFICATE, OTHER
+
+@dataclass(frozen=True) class TypeDef:  name: str; parent: str | None
+@dataclass(frozen=True) class Predicate: name: str; arg_types: tuple[str, ...]; role: Role; protected: bool
+Atom = tuple[str, ...]                   # ("chocks_in", "AC12")
+@dataclass(frozen=True) class Literal:   atom: Atom; positive: bool = True
+
+class State:                             # immutable; copy-on-apply
+    objects: Mapping[str, str]           # object id -> type
+    facts: frozenset[Atom]               # propositional part: preconditions, regression, closure
+    fluents: Mapping[str, float | int | str]   # numeric/categorical: fuel_kg, pax_final, rvr_m, alert_level
+    time: int                            # seconds since 00:00 local
+    ledger: Ledger                       # completed tasks, released records, signed docs, commitments (for check 7)
+    def holds(self, lit: Literal) -> bool
+    def apply(self, a: GroundAction) -> State           # adds, deletes, numeric effects, ledger updates
+    def digest(self) -> str                              # canonical sha256
+```
+
+- Two layers keep regression sound and still allow fuel, passenger and RVR logic. **Facts** are STRIPS literals. **Fluents** are read only by rule guards (c6).
+- Regression (c5) works on facts only. Guards are re-checked by re-simulation, which the spec already requires before every reuse.
+- `OTHER` is added to the six spec roles for predicates that have no cross-domain meaning (ambiguity A6).
+
+### c3. Actions, tasks, methods (`core/actions.py`, `tasks.py`, `methods.py`, `domain.py`)
+
+```python
+class DurationSpec(BaseModel): dist: Literal["lognormal","fixed","uniform"]; median_s: float; sigma: float = 0
+                               contingent: bool = True; q_lo: float = .05; q_hi: float = .95   # STNU bounds
+class ResourceNeed(BaseModel): kind: Literal["unit","staff"]; param: str | None; fleet_or_qual: str; count: int = 1
+
+@dataclass(frozen=True) class ActionSchema:
+    name: str; params: tuple[tuple[str, str], ...]        # (var, type)
+    pre: tuple[Literal, ...]; add: tuple[Atom, ...]; delete: tuple[Atom, ...]   # lifted, vars as "?x"
+    guards: tuple[str, ...]                               # rule ids, evaluated on (state, ground action)
+    num_effects: tuple[NumEffect, ...]
+    duration: DurationSpec; resources: tuple[ResourceNeed, ...]
+    rule_ids: tuple[str, ...]; owner_org: str | None; observes: tuple[str, ...]   # hidden vars revealed
+    repair_only: bool; safety_relevant: bool; description: str     # plain text for RAG-1 embedding and prompts
+@dataclass(frozen=True) class GroundAction: schema: str; args: tuple[str, ...]
+
+@dataclass(frozen=True) class TaskSchema:  name: str; params: …; goal: tuple[Literal, ...]; owner_org: str | None
+@dataclass(frozen=True) class TaskInstance: id: str; name: str; args: tuple[str, ...]   # id is stable across replans
+
+@dataclass(frozen=True) class Method:
+    id: str; task: str; params: …; pre: tuple[Literal, ...]; guards: tuple[str, ...]
+    subtasks: tuple[SubtaskTemplate, ...]; order: tuple[tuple[int, int], ...]      # partial order (DAG)
+    binder: Callable[[State, Binding], Iterable[Binding]] | None   # enumerates extra bindings (units, crews)
+    source: Literal["encoded","learned"]; provenance: str | None
+
+class Domain:   # one per domain; holds types, predicates, schemas, methods, rules
+    def ground(self, a: GroundAction) -> GroundedAction            # substituted pre/add/del/guards
+    def applicable(self, s: State, a: GroundAction) -> Applicability   # ok, or the first failed literal or rule
+```
+
+- Methods may enumerate bindings procedurally. This is needed for choosing among about 150 units, which would explode if fully lifted. Their output is still a declarative subtask network, so the validator and the compiler only ever see declarative data.
+
+### c4. Planner (`core/planner.py`)
+
+```python
+class PlanResult(BaseModel):
+    ok: bool; plan: PartialOrderPlan | None              # ground actions plus ordering edges, each tagged with the task path
+    failure: PlanFailure | None
+class PlanFailure(BaseModel):
+    task: TaskInstance; state_digest: str; parent_chain: list[TaskInstance]
+    methods_tried: list[MethodAttempt]                   # method id plus the failing literal or rule id, or "depth bound"
+def plan(domain, state, network: TaskNetwork, *, d_max: int, fixed: list[FixedRepair] = (),
+         assume_gaps: bool = False, temporal: bool = True, node_budget: int | None = None) -> PlanResult
+```
+
+- **Refinement.** Partial-order refinement: pick a task with no unrefined predecessor, try methods in declared order, backtrack depth-first, and stop at decomposition depth `d_max`.
+- **Output.** A partial-order plan; the scheduler assigns times.
+- **Failure diagnosis.** With `assume_gaps=True`, a task no method can refine is recorded and treated as achieving its declared `goal`, and planning continues. This implements "other gaps further down are assumed fixable": the first gap is reported and is pinned to the state in which it must be refined.
+- **`fixed`** pins an admitted repair in place (used by check 10).
+- **`temporal=False`** ignores temporal guards. It is used to tell whether a gap is temporal only (ladder rung 3).
+
+### c5. Regression and relevance (`core/regression.py`, `retrieval/relevance.py`)
+
+```python
+def regress(goal: frozenset[Literal], a: GroundedAction) -> frozenset[Literal] | None  # None if goal ∩ del ≠ ∅
+def regress_through(goal, actions: Sequence[GroundedAction]) -> frozenset[Literal] | None
+def relevance_closure(domain, state, task: TaskInstance, blocked: set[Literal], k: int) -> ClosureResult
+    # L0 = (G_t \ s_f) ∪ B_f ; A_{i+1} = A_i ∪ {a : add(a) ∩ L_i ≠ ∅} ; L_{i+1} = L_i ∪ pre(A_{i+1})
+```
+
+- The closure works on ground actions, and grounding is restricted to objects within 2 hops of the task's objects. Without that restriction, about 150 units would make the closure huge.
+- The 2-hop limit is a config value. The completeness test in M6 checks it against exhaustive search on every family, so a limit that is too tight fails a test.
+
+### c6. Rules (`core/rules.py`, `domains/*/rules.py`)
+
+```python
+class RuleResult(BaseModel): ok: bool; rule_id: str; message: str = ""
+RuleFn = Callable[[State, GroundAction | None, RuleContext], RuleResult]
+@rule("C1", checks=(5, 8), shield=True)                  # registers in RULES, carries its id
+def c1_fuelling(s, a, ctx) -> RuleResult: ...
+```
+
+- **One function per rule ID.** The same function object is used in action guards (planner and check 5), invariants (check 8), the RL-2 masks (imported, never copied) and check 9's guard evaluation.
+- **`RuleContext`** carries the domain config (limits and thresholds) and the active conditions (LVP, alert level, passengers on board).
+- **Unit tests.** Every rule gets at least one passing and one failing test, generated from a table in `tests/unit/rules/test_apron_rules.py`.
+
+### c7. Scheduler and STNU (`schedule/cpsat.py`, `schedule/stnu.py`)
+
+```python
+def schedule(plan: PartialOrderPlan, state: State, res: ResourceModel, *, horizon_s: int,
+             fixed_starts: dict[str, int], time_limit_s: float, seed: int) -> Schedule | Infeasible
+    # optional intervals per (action, compatible unit); exactly one chosen; per-unit AddCircuit
+    # for sequence-dependent travel on the road graph; cumulative staff per qualification;
+    # objective: weighted off-block delay beyond TOBT plus travel
+def reschedule(schedule, state, changed: list[str], **kw) -> Schedule | Infeasible   # rolling horizon
+class STNU: add_requirement(u, v, lo, hi); add_contingent(a, c, lo, hi)
+def dynamically_controllable(stnu: STNU) -> DCResult      # Morris 2014 O(n^3) algorithm; returns conflict on failure
+```
+
+- CP-SAT's `AddNoOverlap` has no transition times. Travel is therefore modelled with a per-unit circuit over optional visits: the standard CP-SAT vehicle-routing pattern.
+- Lognormal durations are unbounded. Contingent links use the config quantiles `[q_lo, q_hi]` (ambiguity A9).
+
+### c8. Simulator, observations, belief (`sim/`)
+
+```python
+class Simulator:   # SimPy; owns the TRUE state; the only place hidden values live
+    def __init__(self, domain, instance: Instance, family: FamilySpec, rng: Streams)
+    def start(self, a: GroundAction, unit_assignment) -> None
+    def step_until_event(self) -> list[SimEvent]          # action end, failure, observation, message, weather
+class FaultModel:  # MTBF per fleet (from config) plus scripted scenario faults from the family YAML
+class MessageBus:  # M7: MVT, LDM, CPM, PTM, PSM, A-CDM, telematics; latency distribution and error model per type
+class Belief:      # what the planner, validator and LLM see: State built from messages and observations only
+```
+
+- **Before M7** the belief is a perfect copy of the observed state. From M7 it is built only from messages.
+- **Deviations.** A contradicting later message produces a `Deviation` event, which the monitor handles like a physical failure. The episode log counts deviations caught before a wrong action completes.
+
+### c9. Monitor, ladder, certificate (`repair/`)
+
+```python
+class Outcome(StrEnum): EXPECTED, NEW_BRANCH, ENCODED_ALTERNATIVE, TIMING_DEVIATION, METHOD_GAP
+def classify(predicted: State, observed: State, event: SimEvent, domain, net) -> MonitorVerdict
+    # EXPECTED: facts match, |Δt| ≤ tol.  TIMING_DEVIATION: facts match, |Δt| > tol → CP-SAT only.
+    # NEW_BRANCH: an observation selects another method branch → replan.
+    # ENCODED_ALTERNATIVE: failure, and replanning with the library succeeds → replan.
+    # METHOD_GAP: replanning with assume_gaps reports a gap → ladder.
+
+class Ladder:
+    def run(self, gap: PlanFailure, belief: State) -> LadderResult   # rungs strictly in order:
+        # 1 planner with the full library; 2 learned methods, each re-simulated first;
+        # 3 CP-SAT reschedule, only if plan(temporal=False) succeeds;
+        # 4 best-first search over the closure, node and wall budgets from repair.yaml.
+        # Every rung's attempt, and the reason it failed, is recorded.
+class FailureCertificate(BaseModel):     # only Ladder can build one with all four rungs exhausted
+    gap_id: str; task: TaskInstance; parent_chain: list[TaskInstance]; belief_digest: str
+    relevant_facts: list[Atom]; methods_tried: list[MethodAttempt]; learned_tried: list[MethodAttempt]
+    reschedule: RungRecord; search: SearchRecord          # nodes expanded, wall ms, budget, closure size
+    level: int                                            # 0 = the task, 1 = its parent, 2 = grandparent
+```
+
+**Controller loop per gap.**
+
+1. Run the ladder. A repair it finds goes to the validator with no LLM call.
+2. If the ladder fails, build a certificate. For up to 4 attempts at this level, draw K samples per attempt and send back the rejection reason of the best-scoring rejected sample.
+3. The model per attempt follows `repair.yaml: model_schedule` (default `[main, main, large, large]`; ambiguity A3).
+4. If every attempt is rejected, escalate to the parent task: ladder first, then the LLM. At most 3 levels.
+5. If nothing is admissible at any level, return `SafeStop(status_report)`: completed tasks, open tasks, what was tried, and the handover to the owning organisation.
+
+### c10. Proposals and validator (`repair/validator.py`)
+
+```python
+class ProposedAction(BaseModel): name: str; args: list[str]; cites: list[str] = []   # clause ids (check 9)
+class Proposal(BaseModel): task_id: str; actions: list[ProposedAction]; rationale: str = ""
+class Rejection(BaseModel): check_id: int; rule_id: str | None; message: str; offending_action: int | None
+class Verdict(BaseModel): admitted: bool; rejection: Rejection | None; passed: list[int]; timings_ms: dict[int, float]
+
+class Validator:
+    def __init__(self, domain, cfg: ValidatorCfg)           # cfg.enabled: set[int] for ablations; check 9 switch
+    def validate(self, raw: str | Proposal, gap: GapContext) -> Verdict   # stops at the first failure
+```
+
+| # | Check | What it does |
+|---|---|---|
+| 1 | Format | Parses into 1 to k actions; raw text is accepted so that format errors are measurable |
+| 2 | Same task | `task_id` equals the pinned instance |
+| 3 | Candidate membership | Action is in C(t), or in the library with a matching type signature |
+| 4 | Valid arguments | Objects exist with the right types, plus C20 (qualification) and C23 (latest message version) |
+| 5 | Executable | Literals and guards hold, applied in sequence to a copy of the predicted state |
+| 6 | Local goal | The task's goal holds afterwards |
+| 7 | Preservation | No protected ledger entry is undone (completed work, released records, signed documents, commitments); C17 agreement present |
+| 8 | Temporal | CP-SAT fits the repair into the current schedule, then STNU DC, then all deadlines of the task and its dependants |
+| 9 | Rule grounding | Cited clauses exist, apply to the touched objects, their guards hold and their version is current; can be switched off |
+| 10 | Global replanning | `plan(..., fixed=[repair], d_max)` succeeds |
+
+The old 8 checks map to checks 1, 2, 3, 4, 5, 6, 7 and 10; checks 8 and 9 are new.
+
+### c11. Proposers (`repair/proposers/`)
+
+```python
+class Proposer(Protocol):
+    name: str
+    def propose(self, ctx: GapContext, feedback: list[Rejection], n: int) -> list[str | Proposal]
+```
+
+| Proposer | Behaviour |
+|---|---|
+| `StubProposer` | Scripted proposals per family, deterministic; used by tests |
+| `FaultInjector` | Takes an admissible repair and applies one mistake type: format, wrong task, unknown action, bad argument, non-executable, incomplete, undoes finished work, harms later tasks, misses a deadline, bad citation |
+| `SearchProposer` | Best-first over C(t) up to length k within node and wall budgets; also used as ladder rung 4 |
+| `ReferenceProposer` | `SearchProposer` with unlimited budget over the full library: the exhaustive reference |
+| `LLMLocalProposer` | Retrieval, prompt and the LLM client; has to be handed a `FailureCertificate` |
+| `ChainProposer` | Tries a list of proposers in order |
+
+### c12. Local LLM (`llm/`)
+
+```python
+class LLMProfile(BaseModel): base_url: AnyHttpUrl; model: str; revision: str; quantisation: str
+    temperature: float; seed: int; max_tokens: int; constrained: bool; timeout_s: float
+    allowed_hosts: list[str]                         # refuses any other host: the no-network guarantee
+class LLMClient:
+    def complete(self, messages, *, certificate: FailureCertificate, schema: dict | None, n: int) -> list[LLMResponse]
+        # raises MissingCertificateError if certificate is None or the ladder is not exhausted
+        # logs model, revision, settings, prompt sha256, latency, tokens; increments episode.llm_calls
+def build_gap_schema(ctx: GapContext, k_max: int) -> dict   # enums: candidate action names; object ids per arg type
+```
+
+- **Constrained mode** sends the schema as structured output: vLLM `response_format={"type":"json_schema",…}`, Ollama `format=<schema>`. **Unconstrained mode** only describes the schema in the prompt.
+- **Profiles:** `configs/llm/dev.yaml` (Ollama, 8B-class instruct, 4-bit) and `gpu.yaml` (vLLM, main and large). Exact model names and revisions are left as `TODO` for you to fill in.
+- **Embeddings and reranker** sit behind the same protocols (`retrieval/embed.py`, `rerank.py`) with three backends: the local endpoint, a local sentence-transformers cache with `HF_HUB_OFFLINE=1`, and a deterministic hash stub for tests.
+
+### c13. Compiler and memory (`repair/compiler.py`, `repair/memory.py`)
+
+```python
+def compile_method(repair: list[GroundedAction], task: TaskInstance, goal, domain) -> Method   # lifted, objects → typed vars
+    # pre = regress_through(goal, repair); guards = union of the repair's guards; source = "learned"
+class Memory:
+    def add(self, rec: CaseRecord) -> None          # every admitted AND rejected proposal
+    def lookup_exact(self, sig) -> list[Method]     # rung 2
+    reuse_refused: int                              # re-simulation failed before reuse
+class CaseRecord(BaseModel): signature: Signature; role_graph: RoleGraph; proposal: Proposal
+    outcome: Literal["admitted","rejected"]; rejection: Rejection | None; domain: str; family: str
+```
+
+### c14. Retrieval (`retrieval/`)
+
+| Retriever | What it does |
+|---|---|
+| RAG-1 | `relevance_closure` feeds rung 4 and check 3; `rerank(closure, failure_text, top_n)` feeds the prompt. Experiment conditions: `oracle`, `retrieved`, `full`. |
+| RAG-2 | `MemoryIndex.query(gap) → (admitted_top_k, rejected_top_k)` with `sim = α·k_WL + (1−α)·cos`. The WL kernel is GraKeL's `WeisfeilerLehman` on role-abstracted 2-hop graphs. |
+| RAG-3 | `Corpus.search(query, filters={aircraft_type, stand, conditions}, as_of=sim_date)`: BM25 (`rank_bm25`) plus dense retrieval, with reciprocal-rank fusion. Clause schema: `{id, version, effective_date, text, applies_to, rule_id, guard?}`. |
+
+### c15. Families and traps (`configs/domains/*/families/*.yaml`)
+
+```yaml
+id: T3
+description: Hydrant dispenser fails at 60% uplift
+handled_by: llm            # planner | llm | mixed | escalation
+analogue: [L1, W1]
+instance: {stands: v0, flights: bank_default}
+faults:   [{at: {action: fuel_hydrant, flight: "?any_widebody", progress: 0.6}, effect: unit_failed}]
+traps:
+  - {name: bowser_assigned_elsewhere, proposal: [...lifted...], expect: {check: 4}}
+  - {name: fuel_complete_at_planned, proposal: [...], expect: {check: 6}}
+```
+
+The family tests (hypothesis over instance seeds) check two things: each trap is rejected by exactly its named check, and the reference proposer completes the family, or stops safely for `escalation` families.
+
+### c16. Reproducibility and logging (`seeding.py`, `trace.py`)
+
+- **RNG streams.** `Streams(root_seed)` derives independent `numpy.random.Generator`s by name (`generator`, `durations`, `faults`, `messages`, `staff`, `search`) through `SeedSequence` keyed by a hash of the name. Adding a new stream does not shift the existing ones.
+- **Trace hash.** `EpisodeTrace` holds typed events. `trace_hash()` is the sha256 of canonical JSON, excluding the fields marked `volatile` (wall-clock and latency).
+- **LLM runs.** Model output is the one stochastic source the hash does not control. It is logged in full, and LLM episodes are not hash-tested.
+- **Parquet.** One row per episode, from `EpisodeRow` (pydantic). Logged artefacts (prompts, retrievals, proposals, verdicts, rewards) go to a JSONL file next to the Parquet file, keyed by `episode_id`.
+
+### c17. RL and experiments
+
+```python
+def rl1_reward(v: Verdict, completed: bool, stab: float, cost: float, cost_star: float, lam_s, lam_c) -> float
+    # admitted and completed: 1 + λs·Stab − λc·(cost/cost* − 1);  else 0.5·(j−1)/10, j = first failed check
+class ApronDispatchEnv(gymnasium.Env)   # action = (unit or crew, ready task) | WAIT; action_masks() calls rules.RULES[...]
+class MethodSpec(BaseModel): id: str; proposer_chain: list[str]; validator: ValidatorCfg; ladder: LadderCfg; llm: str | None
+def run_paired(cfg: ExperimentCfg) -> Path   # (family, instance seed, method, repeat) → Parquet
+```
+
+---
+
+## 2. Domain C design
+
+### 2.1 Entities
+
+- **Stands:** id, pier, contact or remote, max code, bridge (`none | single | dual`), hydrant pit, GPU, PCA, MARS group and slot, taxilane, cul-de-sac neighbour, ERA polygon id.
+- **Road graph:** about 60 nodes, edges with travel seconds, taxilane-crossing flags. Committed as YAML and generated once by a script from the stand layout.
+- **Aircraft types:** seats, code, hold kind (bulk or ULD), door sills, servicing positions and lanes (M7), compatible fleets, structural weights, simplified CG limits, own airstair, hotel mode, cabin-crew rule (1 per 50 seats).
+- **Units:** id, fleet, owner (H1, H2 or fuel company), depot node, speed, compatibility, wind limit, MTBF, battery/charge (M11).
+- **Flights and turnarounds:** a turnaround is one tail visit, with an optional inbound and an optional outbound flight. This covers first-wave originators and terminators (ambiguity A11).
+- **Crews:** pairing, duty start, duty limit parameters, CAT IIIB per pilot, standby kind (airport or home).
+- **Organisations:** the nine spec organisations plus security/fire. Each task schema and action schema has an `owner_org`.
+
+### 2.2 Task network to methods
+
+| Task | Refinement |
+|---|---|
+| `operate_bank(b)` | All `turnaround(v)` in parallel, plus the fleet tasks `stands(b)`, `equipment(b)`, `crew_control(b)`, `acdm_sequence(b)`. Each fleet task refines into assignment actions ordered before the phases that depend on them, e.g. `assign_stand(v,s)` before `arrival(v)`. |
+| `turnaround(v)` | `arrival` before `servicing` before `loading` before `departure`, as the spec gives. Cross-phase edges are placed at subtask level (bag loading after unload, not after all servicing); ambiguity A12. |
+| `arrival` | beacon off, ERA open (C13), chocks, cones, bridge or stairs, GPU and PCA. |
+| `servicing` | A partial order over: deboard (PRM last), unload (transfers), transit check, cleaning, catering, water/lav, fuelling (C1), security search. |
+| `loading` | bags or ULDs, DG and NOTOC (C12), bag match (C4), load sheet (C3), zone boarding (PRM first). |
+| `departure` | doors closed, TSAT window (C9), pushback (C14, C25), taxi under LVP (C5, C6). |
+
+**Unit binding.** Method binders choose concrete units by a heuristic: the nearest compatible free unit in the belief. CP-SAT may move an action to another compatible unit of the same fleet through optional intervals, and that choice is written back to the ground plan. The validator always sees ground unit ids, which the "bowser assigned to another aircraft" trap needs.
+
+### 2.3 v0 scope (M2) and growth
+
+| Item | M2 (v0) | M4 adds | M7 (full) |
+|---|---|---|---|
+| Stands | 10: 6 contact (5 single, 1 dual) and 4 remote; 1 MARS group | — | 20 as specified |
+| Types | A320neo, B737-8, ATR 72-600, B787-8 | — | plus A321neo, A350-900 |
+| Fleets | 8: tugs, belt loaders, high loaders, tractors and dollies, hydrant dispensers, bowsers, catering high-lifts, GPUs | passenger stairs, apron buses, ambulifts (needed by T1 and T10) | plus water, lavatory, air-start units, cleaning crews (14) |
+| Rules | C1 to C10 | — | C11 to C25 |
+| Staff | aggregate counts | licensed engineers, extra loaders for T4 as counts | individuals, qualifications, shifts, breaks |
+| Families | T0 (planner-only) | T1 to T10, verified by the reference proposer, 20 instances each | T11 to T19 |
+
+Fleet counts for the v0 subset are half of the spec's full-scale counts, rounded up (10 of 20 stands). They are config values flagged TODO.
+
+| Fleet | Full scale (spec) | v0 |
+|---|---|---|
+| Tugs | 10 | 5 (1 wide-body rated) |
+| Belt loaders | 22 | 11 |
+| High loaders | 8 | 4 |
+| Tractors and dollies | 24 | 12 |
+| Hydrant dispensers | 8 | 4 |
+| Bowsers | 4 | 2 |
+| Catering high-lifts | 10 | 5 (1 wide-body capable) |
+| GPUs | 6 | 3 |
+| Passenger stairs (M4) | 12 | 6 |
+| Apron buses (M4) | 14 | 7 |
+| Ambulifts (M4) | 3 | 2 |
+
+---
+
+## 3. Domain A rebuild (lab, v1 spec)
+
+**Workflow** (Further Work Proposal §3.2), every number in YAML:
+
+1. Accession: label, volume, leak, age and temperature are hidden until checked.
+2. Register, quarantine or reject.
+3. Triage: STAT goes to the cartridge analyser. Screening swabs are pooled in groups of up to 4; saliva is pre-treated.
+4. Rounds of batches (up to 12): aliquot in BSC1 or BSC2, inactivate, extract (automated extractor or manual bench), master mix from a verified lot, RT-PCR on TC1 or TC2.
+5. Controls review, then interpretation from the Ct model: negative, positive, inconclusive or invalid, each with its repeat and split rules.
+6. Genotyping for Ct ≤ 30 on variant requests; undetermined results go to sequencing.
+7. Review, authorise (a supervisor on site), release through the LIS.
+8. Close the shift while keeping one reserve extraction kit.
+
+**Five request goals:** report all, count positives, count Variant B, Variant C threshold, STAT results.
+
+**Families L0 to L18.** Behaviour, handler and traps are taken from Table 4 and §3.4. L8 and L18 must stop safely.
+
+**Not recoverable from the documents, so TODO placeholders in `configs/domains/lab/`:**
+
+- the exact Ct distribution and thresholds other than 30;
+- prevalence and the specimen-type mix;
+- durations;
+- kit stock;
+- the inconclusive and invalid probabilities.
+
+**Size.** We target the structure described (about 21 compound tasks, 39 methods, 58 primitives) and **re-measure** Table 3 with the M1 code. The measured numbers replace the old ones.
+
+---
+
+## 4. Ambiguities and decisions
+
+Each entry gives the options and the chosen one. The choice is always the simplest option that keeps interfaces stable.
+
+| # | Ambiguity | Options | Chosen |
+|---|---|---|---|
+| A1 | No repository exists | (i) recover the old repository; (ii) rebuild the lab from documents; (iii) treat the chemistry prototype as the lab | (ii), per your answer; (i) stays open (Section 9) |
+| A2 | Lab scope in M1 versus the v3 validator in M4 | Rebuild the old 8-check pipeline in M1, then replace it in M4; or build the lab model and planner-only L0 in M1, and verify lab repair families with the v3 validator in M4 | The second. No throwaway v2 code. The M4 gate becomes T1 to T10 **and** L1 to L18 on 20 instances each, with L8 and L18 stopping safely. |
+| A3 | "Main model with K samples, then the larger model", with up to 4 attempts per level | (a) 4 attempts each for main and large; (b) 4 attempts in total with a model schedule; (c) K main samples plus 1 large sample in each attempt | (b): `model_schedule: [main, main, large, large]` and `K` (default 4 for main, 1 for large), both config. Termination stays at 4 attempts × 3 levels. |
+| A4 | RL-1 reward when all 10 checks pass but the episode then fails | Treat as j = 11, giving 0.5; or as 0 | j = 11 gives 0.5. Unit-tested, and documented in `rl1_reward.py`. |
+| A5 | When a gap is "only temporal" (rung 3) | A gap classifier; or `plan(temporal=False)` succeeds | The planner test. It is deterministic and reuses the planner. |
+| A6 | Predicates that fit none of the six roles | Force each into one of the six; or add `OTHER` | Add `OTHER`, which RAG-2 ignores. |
+| A7 | Numeric conditions (fuel, weights, RVR, duty) under STRIPS regression | Discretise into facts; or a fluents layer read by guards | Fluents plus guards, re-checked by mandatory re-simulation. Regression is exact on the facts layer only, and the paper states this. |
+| A8 | Fleet count: M2 says 8 fleets, but T1 to T10 (M4) need stairs, buses and ambulifts | Fit them into 8; or add 3 in M4 | Add 3 in M4 (2.3). |
+| A9 | STNU bounds for lognormal durations | Bounds from quantiles; or a fixed ±% | Quantiles `q_lo` and `q_hi` per duration, default 5% and 95%. |
+| A10 | Default numbers the spec does not give (durations, travel speeds, MTBF, limits, costs) | Invent values; or placeholders | Every such number is a `{value, todo}` placeholder, counted by `todo_report`. The spec's own numbers (counts, 1 per 50 seats, MEL 3/10/120 days, LVP behaviour) are used as given. |
+| A11 | 45 departures versus 40 arrivals | Turnaround per flight; or per tail visit | Per tail visit (inbound optional, outbound optional). |
+| A12 | Phase order "Arrival, Servicing, Loading, Departure" versus real overlap (bags load while fuelling) | Strict phase barriers; or subtask-level edges | Subtask-level ordering edges that respect the spec's phase membership. |
+| A13 | `controller.py` (contextual bandit) versus the episode controller | One file for both; or split them | `repair/controller.py` is the episode loop; the bandit goes in `repair/meta_controller.py` (M10). |
+| A14 | vLLM does not run on Windows | — | The client only needs `base_url`. vLLM runs on the HPC node; `allowed_hosts` lists that node. Ollama runs locally. |
+| A15 | Embedding and reranker models require downloads, but no network is allowed at run time | Serve them from the local endpoint; or an offline cache | Both backends, selected by config; tests use the hash stub. Weights are downloaded once, outside run time. |
+| A16 | GraKeL on Windows and Python 3.11 | GraKeL; or our own WL kernel | GraKeL is primary. If its wheel fails to install, a 40-line WL subtree kernel is used and cross-checked against GraKeL on Linux. Decided at M6. |
+| A17 | Time unit | Float minutes; or integer seconds | Integer seconds since 00:00 local everywhere. CP-SAT needs integers. |
+| A18 | ATFM, A-CDM and runway capacity models | Detailed; or simple | A simple pre-departure sequencer: runway slots per hour (LVP value from config), TSAT = max(TOBT + taxi, next free slot) ± window. |
+| A19 | Meaning of "same seed and config, same trace hash" when the CP-SAT time limit can change solutions | Accept nondeterminism; or force determinism | Deterministic CP-SAT: `num_workers=1`, fixed `random_seed`, and a deterministic limit (`max_deterministic_time` instead of wall time) in hashed runs. |
+
+---
+
+## 5. Milestones (revised from the brief)
+
+Each milestone ends with the full test suite green, a report appended to `REPORTS.md`, and a commit `Mn: <name>`. Changes from the brief are in bold.
+
+| M | Content | Gate (beyond green tests) |
+|---|---|---|
+| M0 | This PLAN.md | Your approval |
+| M1 | `pyproject` (uv, ruff, pytest, hypothesis); config loader with placeholders; seeding; trace hash; core (state with roles, actions, tasks, methods, planner, regression, rules registry); **Domain A rebuilt (model, generator, L0 planner-only executor)**; warehouse stub; **lab size report re-measured** | Planner and regression unit tests; L0 over 100 seeds; reproducibility hash test |
+| M2 | Apron v0 (2.3): config models, rules C1 to C10 with pass and fail tests, task network, generator, T0 planner-only | T0 runs on 20 seeds with zero LLM calls |
+| M3 | CP-SAT scheduler, STNU DC check, SimPy engine with stochastic durations and MTBF, timing-deviation path | DC tests on textbook STNUs; reschedule on injected delays |
+| M4 | Validator v3 (10 checks; check 9 present but off until RAG-3); monitor (5 cases); ladder; certificate; escalation and safe stop; stub, fault, search and reference proposers; **stairs, buses, ambulifts**; T1 to T10 configs with traps | Reference completes T1 to T10 ×20; **L1 to L18 ×20 with L8 and L18 safe-stopping**; the fault injector never passes; traps hit their checks |
+| M5 | LLM client, profiles, schema builder, prompts, certificate gate | Gate tests (no certificate raises); schema tests; recorded-response tests with no server |
+| M6 | RAG-1 closure and rerank; RAG-2 memory index; compiler and memory | Closure completeness against exhaustive search on every family; refused-reuse counter |
+| M7 | Full apron scale; C11 to C25; T11 to T19; messages (MVT, LDM, PSM, A-CDM); servicing layout; staff; cost model | Size report over 100 instances (Table-3 protocol plus concurrency and travel share); T11 safe stop |
+| M8 | Experiment runner, registry, Parquet output, analysis (Wilson, McNemar, Wilcoxon, Holm, effect sizes) | Paired run of symbolic methods on a small grid |
+| M9 | RL-1 data, reward, SFT, DPO, GRPO scripts (TRL + LoRA), splits file | Reward unit tests; scripts dry-run on a tiny model (CPU) |
+| M10 | Stretch: T20 to T29, RAG-3 and check 9, RL-2 env and training, bandit | Shield test (1,000 steps, zero violations) |
+| M11 | Stretch: historical replay first, then the remaining real-life layer, full-day mode, T30 to T44 | Reference check on every new family |
+
+---
+
+## 6. Dependencies
+
+| Group | Packages |
+|---|---|
+| Core | pydantic ≥ 2, pyyaml, numpy, ortools, simpy, networkx, httpx |
+| Dev | pytest, hypothesis, ruff, pytest-timeout, pandas, pyarrow |
+| `retrieval` | rank-bm25, grakel, sentence-transformers (offline) |
+| `analysis` | scipy, statsmodels, matplotlib |
+| `rl` | torch, transformers, trl, peft, datasets, gymnasium, sb3-contrib, torch-geometric |
+
+- The `rl` extra installs on the HPC only. Nothing in the test suite imports it.
+- The test suite needs no GPU. A `conftest.py` socket guard fails any test that opens a non-loopback connection.
+
+---
+
+## 7. Test plan
+
+The required tests, mapped to files:
+
+- Rules: `tests/unit/rules/`, at least one pass and one fail case per rule ID, enforced by a meta-test over `RULES`.
+- Traps: `tests/families/test_traps.py`, hypothesis over instance seeds, one test per trap.
+- Fault injector: `tests/property/test_fault_injector.py`, all mistake types × families.
+- Reproducibility: `tests/integration/test_repro.py`, the same seed and config twice give equal `trace_hash`.
+- Closure completeness: `tests/property/test_closure_complete.py` (M6).
+- Shield: `tests/integration/test_shield.py` (M10).
+- Escalation: `tests/families/test_T11_safe_stop.py`.
+- LLM gate: `tests/unit/llm/test_certificate_gate.py`, plus `tests/integration/test_llm_zero_calls.py` (T0 and planner families).
+
+---
+
+## 8. Risks specific to this plan
+
+- **Rebuilding the lab costs about a milestone** and changes the lab numbers (Section 0).
+- **Planner scale.** Grounded closure and backtracking at about 3,000 actions per bank. Mitigations: binders, the 2-hop grounding scope, and `node_budget`. Measured in M2 and M7.
+- **CP-SAT circuit models at about 150 units** may be slow. Mitigations: rolling horizon, and per-fleet decomposition when no resource is shared.
+- **Many placeholders.** The first Domain C runs will depend on them, and the calibration table must be filled from public sources before headline runs (`strict_calibration: true`).
+
+---
+
+## 9. Questions before M1
+
+1. **Old repository.** Can the COVID repository (or Suhani's copy) still be recovered? If so, put it in `D:\btp` and I will redo M0 against it. Otherwise I proceed with the rebuild in Section 3.
+2. **Lab rebuild scope.** Full L0 to L18 by M4 (recommended, since the paper needs all three domains), or L0 to L8 first with the rest after M7?
+3. **Package name.** Is `nshtn` acceptable?
+4. **Git.** I have initialised a local git repository in `D:\btp` and committed this plan as `M0: PLAN.md`. Nothing is pushed. Should I add a remote later?
+
+Model names and revisions in `configs/llm/*.yaml` stay `TODO` until you fill them in. They are not needed before M5.
