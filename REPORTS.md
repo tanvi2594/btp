@@ -114,3 +114,77 @@ Planning time grows faster than linearly: 1,080 steps take 0.6 s and 3,600 steps
 
 - **Guards and plan edges.** Guards read facts opaquely, so C1's "catering not in the hazard zone while fuel flows" does not become a plan edge. The scheduler needs explicit disjunctive constraints for guard-coupled actions.
 - **Unit-induced edges.** Unit choice adds causal edges between visits (the same belt loader serves two aircraft in sequence). When CP-SAT reassigns units within a fleet, it must be free to drop edges that exist only because of unit facts.
+
+## M3: scheduler, STNU and simulator (5 Nov 2026)
+
+### What changed
+
+- **`schedule/cpsat.py`.** CP-SAT interval model of a partial-order plan:
+  - fixed median durations, precedence edges with lags, releases, hard deadlines, weighted lateness targets;
+  - unit spans with candidate units and pairwise travel disjunctions; exclusion windows;
+  - fixed steps and units when rescheduling;
+  - solution hints (earliest starts, the planner's units);
+  - deterministic solving (one worker, fixed seed, deterministic time limit);
+  - schedules left-shifted to what an as-early-as-possible dispatcher will do.
+- **`schedule/stnu.py`.** STNU with Morris's 2014 O(N³) dynamic-controllability check, plus a slow reference check (Morris–Muscettola edge generation to a fixpoint) used only by tests.
+- **`schedule/temporal.py`.** STNU of a schedule: uncertain durations become contingent links at their [5%, 95%] quantiles (`DurationSpec.bounds()`).
+- **`sim/engine.py`.** SimPy engine:
+  - it owns the true state, while the belief learns effects and hidden values only by events;
+  - it dispatches as early as dispatch edges, travel lags and releases allow, and checks every action against the true state with all rules, timing ones included, when it starts;
+  - **timing-deviation path**: an action ending, a landing or a start drifting beyond `timing_tolerance_s`, or a step that would break only a timing rule, triggers a CP-SAT reschedule with started steps and units fixed. Never the LLM.
+  - anything else (an inapplicable action, a unit failure) stops the episode with a reason for the repair loop.
+- **`sim/faults.py`.** Scripted faults from family YAML (action pattern, unit argument, progress, occurrence), plus MTBF failures per fleet when a family enables them.
+- **`repair/monitor.py`.** The five-outcome enum and timing classification (the other cases arrive in M4).
+- **`domains/apron/simulation.py`:**
+  - **Apron schedule specification.** Releases: on-block at the believed in-block time, start-up from TSAT minus the window. Hard C10 deadline on pushback. Target TOBT on pushback. Unit spans with candidates from the right supplier (C2-compatible).
+  - **C1 coupling.** Fuelling runs after deboarding and before boarding, and barred fleets never overlap the fuel window.
+  - **A-CDM republishing.** TSATs, and new CTOT slots when a slot is missed.
+  - **Hidden truth.** In-block times announced at landing; no-shows and no-show bags at gate close; fuel uplift at end of fuelling; bag counts at loading.
+  - An episode runner with a hook to adjust the hidden truth (scripted disturbances).
+- **`domains/apron/turn_time.py`.** Critical-path ground times per type (see finding 1). The generator now spaces turnarounds by max(config minimum turn, critical path).
+- **Config.** `configs/domains/apron/v0/sim.yaml` (inbound delay, no-shows, spreads, tolerance, MTBF, solver limits; all placeholders). Tug split changed to H1 2 / H2 3 (finding 3).
+- **Core.** `deorder(..., ignore=...)` drops unit bookkeeping from causal edges; the scheduler decides unit order instead. `DurationSpec.bounds()`.
+- **Dependencies.** ortools 9.15, simpy 4.1.
+
+### Tests run
+
+`uv run pytest`: **209 passed** in 68 s. ruff and mypy are clean on 39 source files.
+
+| File | What it covers |
+|---|---|
+| `unit/test_stnu.py` (26) | 12 textbook networks, each checked by both algorithms (waits, reacting to contingent events, chains against deadlines, inconsistent STNs), plus 400 random STNUs on which **Morris 2014 and the reference agree** |
+| `unit/test_cpsat.py` (10) | One unit serialises with travel and depot travel; two units run in parallel; releases, deadlines, infeasibility; exclusions; fixed steps and units; unit and from-location rewriting; determinism and left shift; controllability of a schedule; duration quantiles |
+| `integration/test_apron_sim.py` (6) | T0 completes with zero LLM calls on two seeds, and every start-up is inside the TSAT window in force at that moment. Same seed gives the same trace hash. A 40-minute late inbound takes the timing-deviation path (only `timing_deviation` outcomes, a reschedule after the landing, completion, zero LLM calls). A scripted fuelling-unit failure at 60% stops the episode at the right time, with `unit_ok` gone from truth and belief. Hidden values appear only with their events. |
+
+### T0 under the simulator, 20 seeds
+
+| Quantity | Mean (min–max) |
+|---|---|
+| Episodes completed | **14 of 20**; the other 6 stop on a C10 off-block deadline missed by 0–4 min |
+| Departures per bank | 10.2 (8–12) |
+| Median off-block delay vs TOBT | 10.5 min (−4 to 27) |
+| Share of departures more than 15 min late | 0.34 (0–0.75) |
+| Start-up inside the *originally* published TSAT window | 0.33 (0–0.60) |
+| TSAT republications / new slots per bank | 6.6 / 0.7 |
+| CP-SAT reschedules per bank | 22.8 (0–31) |
+| CP-SAT solve time | median 0.13 s, p95 1.2 s, max 13 s |
+| Episode wall time | median 10.7 s, max 27 s |
+| LLM calls | 0 |
+
+### Findings and how they were resolved
+
+1. **Durations and minimum turns disagree.** At median placeholder durations the HTN's critical path is: A320neo and B737-8 turn 68 min (config 45), ATR 66 min (config 25), B787-8 99 min (config 75). Overnight originators need 50–81 min from 06:00. Both tables are placeholders, so neither was hand-tuned: the generator uses the larger value, so a nominal bank is feasible on paper. **These two tables must be calibrated together**, from the manufacturers' turn-round charts.
+2. **CP-SAT objective.** Minimising the sum of all start times made one v0 bank take 95 s, without proving optimality. Lateness only (target starts as tie-break), with hints, takes a median of 0.13 s and returns OPTIMAL. Schedules are left-shifted afterwards, so off-critical steps get meaningful predicted times. Without that, the engine saw "deviations" of up to 28 minutes that did not exist.
+3. **Tugs were the T0 bottleneck.** Handler 2 handles the low-cost and regional tails but owned only 2 of 5 v0 tugs, so departures queued for tugs. The split (a placeholder; the spec gives only the total) is now H1 2 / H2 3, with H1 keeping the wide-body-rated tug.
+4. **Span identity bug.** Span ids that contained the unit name stopped matching after a reschedule renamed a unit. A started span could then be moved to another unit, which made a release inapplicable. Ids are now `visit@first-step`.
+5. **TSAT window between deviations.** A start-up could become ready just past its TSAT window but within the 5-minute tolerance, and fail C9. Now any step that would break only a timing rule triggers a reschedule, which republishes the TSAT first (C9 allows "a new slot").
+6. **Reference DC check bug.** Excluding self-loops hid negative cycles. The cross-check found it: Morris said "not DC" correctly. Self-loops are kept now.
+7. **Bank-level controllability.** A whole v0 bank is **not** dynamically controllable at [5%, 95%] bounds against the C10 deadline (TOBT + 60 min). It is DC with deadlines removed, so the construction is sound. Summing 95th percentiles along chains of about 15 actions is very pessimistic. Check 8 (M4) should therefore apply the STNU to the repaired task and its dependants, not the whole bank, and `q_hi` stays a config value. It runs in 0.03 s on about 1,000 timepoints.
+
+### Decision needed before M4
+
+T0 completes in 70% of seeds. The rest miss the C10 off-block deadline by minutes, after delays caused by placeholder durations, inbound delays and equipment contention. That is behaviour M4's ladder must handle (e.g. a CP-SAT reschedule that cannot help, then search). But M4's gate ("reference completes T1 to T10") assumes a nominal bank normally completes. Options:
+
+- **(a)** Calibrate durations and minimum turns first (recommended: it is the root cause).
+- **(b)** Treat C10 misses in T0 as reported delays, not stops, until calibration.
+- **(c)** Widen the C10 margin, a placeholder.

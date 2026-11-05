@@ -9,7 +9,8 @@ with the rest of its tail's rotation, and recorded in ``dropped``.
 
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 from pydantic import BaseModel, Field
@@ -24,6 +25,9 @@ from nshtn.domains.apron.config import ApronConfig
 from nshtn.domains.apron.model import UNIT_FLEETS, ApronModel, depot_id
 from nshtn.domains.apron.rules import SPECIAL, c7_stand
 from nshtn.seeding import Streams
+
+if TYPE_CHECKING:
+    from nshtn.domains.apron.turn_time import GroundTimes
 
 BANK = "BANK"
 MEL_ITEMS = ("autoland", "apu")
@@ -69,6 +73,7 @@ class ApronInstance(BaseModel):
     fluents: list[tuple[tuple[str, ...], Any]]
     visits: list[VisitInfo]
     dropped: list[str] = Field(default_factory=list)  # visits dropped for lack of a stand
+    min_turn_s: dict[str, int] = Field(default_factory=dict)  # per type: max(config, critical path)
 
     def state(self) -> State:
         return State.build(self.objects, self.facts, dict(self.fluents), time=self.start_s)
@@ -154,18 +159,23 @@ def _static(cfg: ApronConfig) -> tuple[dict[str, str], list[Atom], dict[FluentKe
     return objects, facts, fluents
 
 
-def _rotation(cfg: ApronConfig, rng: np.random.Generator, tail: str) -> list[VisitInfo]:
+def _rotation(
+    cfg: ApronConfig, rng: np.random.Generator, tail: str, ground: Mapping[str, GroundTimes]
+) -> list[VisitInfo]:
     tr = cfg.traffic
     airline = _choice(rng, {a.id: a.share for a in tr.airlines})
     line = next(a for a in tr.airlines if a.id == airline)
     ac_type = _choice(rng, line.type_mix)
-    min_turn = cfg.type(ac_type).min_turn_s
+    min_turn = max(cfg.type(ac_type).min_turn_s, ground[ac_type].turn_s)
+    first_dep_min = max(tr.first_departure_s.min, ground[ac_type].originate_s)
     n_moves = int(_choice(rng, {int(k): v for k, v in tr.movements_per_tail.items()}))
     overnight = bool(rng.random() < tr.overnight_share)
 
     events: list[tuple[str, int]] = []
     if overnight:
-        events.append(("dep", tr.start_s + _uniform_int(rng, tr.first_departure_s.min, tr.first_departure_s.max)))
+        events.append(
+            ("dep", tr.start_s + _uniform_int(rng, first_dep_min, max(first_dep_min, tr.first_departure_s.max)))
+        )
     else:
         events.append(("arr", tr.start_s + _uniform_int(rng, tr.first_arrival_s.min, tr.first_arrival_s.max)))
     while len(events) < n_moves:
@@ -219,14 +229,17 @@ def _rotation(cfg: ApronConfig, rng: np.random.Generator, tail: str) -> list[Vis
 
 
 def _start(cfg: ApronConfig, v: VisitInfo) -> int:
-    return v.sobt - cfg.type(v.ac_type).min_turn_s if v.overnight else v.sibt
+    return cfg.traffic.start_s if v.overnight else v.sibt
 
 
 def generate(cfg: ApronConfig, seed: int) -> ApronInstance:
     rng = Streams(seed).get("generator")
     tr = cfg.traffic
     objects, facts, fluents = _static(cfg)
-    visits = [v for i in range(tr.tails) for v in _rotation(cfg, rng, f"T{i + 1:02d}")]
+    from nshtn.domains.apron.turn_time import ground_times  # imports the domain; lazy to avoid a cycle
+
+    ground = ground_times(cfg)
+    visits = [v for i in range(tr.tails) for v in _rotation(cfg, rng, f"T{i + 1:02d}", ground)]
     visits.sort(key=lambda v: (_start(cfg, v), v.id))
 
     # stand feasibility, greedily in start order with the planner's own preference and C7
@@ -326,5 +339,6 @@ def generate(cfg: ApronConfig, seed: int) -> ApronInstance:
         fluents=list(fluents.items()),
         visits=kept,
         dropped=dropped,
+        min_turn_s={t: max(cfg.type(t).min_turn_s, g.turn_s) for t, g in ground.items()},
         start_s=tr.start_s,
     )

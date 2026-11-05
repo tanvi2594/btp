@@ -486,7 +486,9 @@ def transitive_reduction(n: int, edges: Iterable[tuple[int, int]]) -> frozenset[
     return frozenset(kept)
 
 
-def deorder(domain: Domain, actions: Sequence[GroundAction]) -> frozenset[tuple[int, int]]:
+def deorder(
+    domain: Domain, actions: Sequence[GroundAction], ignore: frozenset[str] = frozenset()
+) -> frozenset[tuple[int, int]]:
     """Causal, threat and write-order edges of a totally ordered plan.
 
     Step j is ordered after step i when i last wrote (added or deleted) an atom that j
@@ -494,6 +496,9 @@ def deorder(domain: Domain, actions: Sequence[GroundAction]) -> frozenset[tuple[
     or when both write the same atom. Numeric effects count as writes of their fluent.
     Rule guards read fluents opaquely and are re-checked by the scheduler and the
     simulator, not here.
+
+    ``ignore`` lists predicate (and fluent) names whose atoms create no edges; the
+    scheduler uses it to drop unit bookkeeping, which it re-derives from unit spans.
     """
     edges: set[tuple[int, int]] = set()
     last_writer: dict[Atom, int] = {}
@@ -501,14 +506,20 @@ def deorder(domain: Domain, actions: Sequence[GroundAction]) -> frozenset[tuple[
     for j, ga in enumerate(actions):
         grounded = domain.ground(ga)
         for lit in grounded.pre:
+            if lit.atom[0] in ignore:
+                continue
             w = last_writer.get(lit.atom)
             if w is not None:
                 edges.add((w, j))
             readers.setdefault(lit.atom, []).append(j)
         writes: Iterable[Atom] = itertools.chain(
-            grounded.add, grounded.delete, (("@fluent", *e.key) for e in grounded.num_effects)
+            grounded.add,
+            grounded.delete,
+            (("@fluent", *e.key) for e in grounded.num_effects if e.key[0] not in ignore),
         )
         for atom in set(writes):
+            if atom[0] in ignore:
+                continue
             w = last_writer.get(atom)
             if w is not None and w != j:
                 edges.add((w, j))

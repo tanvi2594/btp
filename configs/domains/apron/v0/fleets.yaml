@@ -10,7 +10,7 @@ scaled_counts: {value: true, todo: "v0 counts are half the full-scale counts; co
 
 fleets:
   - id: tug
-    owners: {H1: 3, H2: 2}
+    owners: {value: {H1: 2, H2: 3}, todo: "split per handler; H2 handles the low-cost and regional tails, so it gets more (M3 found 2 H2 tugs to be the T0 bottleneck)"}
     compatible_types: [A320N, B38M, AT76, B788]
     special: {wide_rated: 1}            # spec: 2 of 10 wide-body rated at full scale
     special_needed_by: [B788]

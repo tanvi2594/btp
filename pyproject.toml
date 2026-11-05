@@ -8,6 +8,8 @@ dependencies = [
     "pydantic>=2.7",
     "pyyaml>=6.0",
     "numpy>=1.26",
+    "ortools>=9.10",
+    "simpy>=4.1",
 ]
 
 [dependency-groups]

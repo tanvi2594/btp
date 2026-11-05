@@ -1,0 +1,25 @@
+# Simulation and scheduling parameters for apron v0 (M3). Placeholders until calibrated.
+inbound_delay_s:                # actual in-block minus scheduled in-block, normal, clipped below
+  mean: {value: 300, todo: "mean inbound delay at Delhi (OpenSky calibration, M11)"}
+  sd: {value: 600, todo: "spread of inbound delay"}
+  min: {value: -900, todo: "earliest early arrival"}
+noshow_rate: {value: 0.03, todo: "share of booked passengers who do not show"}
+noshow_bag_share: 0.0           # T0: no-show passengers have no hold bags; T12 and similar families raise it
+fuel_uplift_spread: {value: 0.05, todo: "measured uplift relative to the planned figure (+/-)"}
+bag_count_spread: {value: 0.1, todo: "counted bags relative to the booked figure (+/-)"}
+timing_tolerance_s: {value: 300, todo: "deviation from the schedule that triggers a CP-SAT reschedule"}
+mtbf_h:                         # mean time between failures while a unit is in use; used only by families that enable MTBF faults
+  tug: {value: 400, todo: "MTBF"}
+  belt_loader: {value: 300, todo: "MTBF (jams)"}
+  high_loader: {value: 300, todo: "MTBF (platform fault)"}
+  baggage_tractor: {value: 500, todo: "MTBF"}
+  hydrant_dispenser: {value: 400, todo: "MTBF (pressure fault, filter alarm)"}
+  bowser: {value: 400, todo: "MTBF (pump fault)"}
+  catering_highlift: {value: 300, todo: "MTBF (lift fault)"}
+  apron_bus: {value: 600, todo: "MTBF"}
+  passenger_stairs: {value: 800, todo: "MTBF"}
+schedule:
+  delay_weight: 1               # weight of off-block delay beyond TOBT (cost model replaces it in M7)
+  deterministic_time: 5.0       # CP-SAT deterministic time limit per solve
+  max_wall_s: 120               # safety wall-clock limit; a run that hits it is not reproducible and is flagged
+  horizon_s: 172800

@@ -3,8 +3,10 @@ numeric effects, duration distribution, resource needs and rule ids."""
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from statistics import NormalDist
 from typing import Literal as Lit
 
 import numpy as np
@@ -27,6 +29,20 @@ class DurationSpec(BaseModel):
     contingent: bool = False
     q_lo: float = 0.05
     q_hi: float = 0.95
+
+    def bounds(self) -> tuple[int, int]:
+        """[q_lo, q_hi] quantiles in whole seconds: the contingent interval for the STNU."""
+        if self.dist == "fixed" or self.sigma == 0:
+            d = round(self.median_s)
+            return d, d
+        if self.dist == "lognormal":
+            z_lo, z_hi = NormalDist().inv_cdf(self.q_lo), NormalDist().inv_cdf(self.q_hi)
+            return math.floor(self.median_s * math.exp(self.sigma * z_lo)), math.ceil(
+                self.median_s * math.exp(self.sigma * z_hi)
+            )
+        half = self.sigma * self.median_s
+        lo, hi = self.median_s - half, self.median_s + half
+        return math.floor(lo + (hi - lo) * self.q_lo), math.ceil(lo + (hi - lo) * self.q_hi)
 
     def sample(self, rng: np.random.Generator) -> int:
         """One realised duration in whole seconds."""

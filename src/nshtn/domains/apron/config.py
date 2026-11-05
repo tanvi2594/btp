@@ -223,6 +223,30 @@ class Environment(FrozenModel):
     planner: PlannerParams
 
 
+class InboundDelay(FrozenModel):
+    mean: float
+    sd: float
+    min: float
+
+
+class ScheduleParams(FrozenModel):
+    delay_weight: int
+    deterministic_time: float
+    max_wall_s: float
+    horizon_s: int
+
+
+class SimParams(FrozenModel):
+    inbound_delay_s: InboundDelay
+    noshow_rate: float
+    noshow_bag_share: float
+    fuel_uplift_spread: float
+    bag_count_spread: float
+    timing_tolerance_s: int
+    mtbf_h: dict[str, float]
+    schedule: ScheduleParams
+
+
 class ApronConfig(FrozenModel):
     profile: str
     infrastructure: Infrastructure
@@ -232,6 +256,7 @@ class ApronConfig(FrozenModel):
     durations: Durations
     rules: RuleParams
     environment: Environment
+    sim: SimParams
 
     def type(self, type_id: str) -> AircraftType:
         return next(t for t in self.aircraft_types.types if t.id == type_id)
@@ -255,7 +280,7 @@ class ApronConfig(FrozenModel):
         return self
 
 
-FILES = ("infrastructure", "aircraft_types", "fleets", "traffic", "durations", "rules", "environment")
+FILES = ("infrastructure", "aircraft_types", "fleets", "traffic", "durations", "rules", "environment", "sim")
 
 
 def load_apron(

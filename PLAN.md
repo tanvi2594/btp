@@ -223,35 +223,41 @@ def c1_fuelling(s, a, ctx) -> str | None: ...
 - **`RuleContext`** carries the domain config (limits and thresholds) and the active conditions (LVP, alert level, passengers on board).
 - **Unit tests.** Every rule gets at least one passing and one failing test, generated from a table in `tests/unit/rules/test_apron_rules.py`.
 
-### c7. Scheduler and STNU (`schedule/cpsat.py`, `schedule/stnu.py`)
+### c7. Scheduler and STNU (`schedule/cpsat.py`, `schedule/stnu.py`, `schedule/temporal.py`) — as built in M3
 
 ```python
-def schedule(plan: PartialOrderPlan, state: State, res: ResourceModel, *, horizon_s: int,
-             fixed_starts: dict[str, int], time_limit_s: float, seed: int) -> Schedule | Infeasible
-    # optional intervals per (action, compatible unit); exactly one chosen; per-unit AddCircuit
-    # for sequence-dependent travel on the road graph; cumulative staff per qualification;
-    # objective: weighted off-block delay beyond TOBT plus travel
-def reschedule(schedule, state, changed: list[str], **kw) -> Schedule | Infeasible   # rolling horizon
+@dataclass(frozen=True) class SpanSpec:   # a unit's occupation of one aircraft: positioning step .. release step
+    id, group, location, first, last, steps, unit, candidates, from_arg
+@dataclass(frozen=True) class ScheduleSpec:   # built by the domain (apron: domains/apron/simulation.py)
+    steps, durations, edges (i, j, lag), releases, deadlines, targets (step -> (target, weight)),
+    spans, exclusions (Window, Window), unit_origin, fixed_start, fixed_end, fixed_unit, now, horizon
+def solve(spec, travel, params: SolverParams) -> Schedule        # status, start, end, unit_of; left-shifted
+def dispatch_edges(spec, schedule, travel) -> list[(i, j, lag)]  # plan edges + chosen unit and exclusion orders
+def assign_units(actions, spec, schedule) -> dict[int, GroundAction]   # rewrite units and 'from' locations
 class STNU: add_requirement(u, v, lo, hi); add_contingent(a, c, lo, hi)
-def dynamically_controllable(stnu: STNU) -> DCResult      # Morris 2014 O(n^3) algorithm; returns conflict on failure
+def dynamically_controllable(stnu) -> DCResult                 # Morris 2014; cross-checked by a slow reference
+def stnu_of(spec, schedule, travel, duration) -> STNU           # contingent links at [q_lo, q_hi]
 ```
 
-- CP-SAT's `AddNoOverlap` has no transition times. Travel is therefore modelled with a per-unit circuit over optional visits: the standard CP-SAT vehicle-routing pattern.
+- Travel between spans is modelled with **pairwise disjunctions** per unit (exact because shortest-path travel times satisfy the triangle inequality), not a circuit. Simpler, and fast enough at v0 scale (median solve 0.13 s).
+- Staff (cumulative, C11) is not modelled yet: it arrives with staff in M7.
+- Determinism: one worker, fixed seed, deterministic time limit.
 - Lognormal durations are unbounded. Contingent links use the config quantiles `[q_lo, q_hi]` (ambiguity A9).
 
-### c8. Simulator, observations, belief (`sim/`)
+### c8. Simulator, observations, belief (`sim/`) — as built in M3
 
 ```python
-class Simulator:   # SimPy; owns the TRUE state; the only place hidden values live
-    def __init__(self, domain, instance: Instance, family: FamilySpec, rng: Streams)
-    def start(self, a: GroundAction, unit_assignment) -> None
-    def step_until_event(self) -> list[SimEvent]          # action end, failure, observation, message, weather
-class FaultModel:  # MTBF per fleet (from config) plus scripted scenario faults from the family YAML
-class MessageBus:  # M7: MVT, LDM, CPM, PTM, PSM, A-CDM, telematics; latency distribution and error model per type
-class Belief:      # what the planner, validator and LLM see: State built from messages and observations only
+class Engine:      # SimPy; owns the TRUE state; dispatches steps as early as dispatch edges and releases allow
+    def __init__(self, domain, plan, truth, belief, scheduler: Scheduler, hidden: Hidden, faults: FaultModel,
+                 streams, trace, tolerance_s)
+    def run(self) -> EpisodeResult   # completed, or stopped with a reason for the repair loop
+class Scheduler(Protocol): build(plan, actions, belief, fixed) -> (spec, schedule); travel(a, b); republish(...)
+class Hidden(Protocol):    release(action); timed_events(); reveal(action)   # hidden truth, revealed by events
+class FaultModel:          # scripted faults from the family YAML, plus MTBF per fleet when the family enables it
+class MessageBus:          # M7: MVT, LDM, CPM, PTM, PSM, A-CDM, telematics; latency and error model per type
 ```
 
-- **Before M7** the belief is a perfect copy of the observed state. From M7 it is built only from messages.
+- **Before M7** the belief is the true state minus hidden values not yet revealed (in-block times until landing, final passengers until gate close, uplift until end of fuelling, bag counts until loading). From M7 it is built only from messages.
 - **Deviations.** A contradicting later message produces a `Deviation` event, which the monitor handles like a physical failure. The episode log counts deviations caught before a wrong action completes.
 
 ### c9. Monitor, ladder, certificate (`repair/`)
