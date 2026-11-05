@@ -1,0 +1,64 @@
+# The four v0 types. Seats are the spec's typical configured values. Everything the
+# spec does not give is a placeholder for the manufacturers' airport-planning data.
+# ICAO aerodrome reference codes: C for the narrow-bodies and the ATR, E for the B787-8.
+types:
+  - id: A320N
+    name: A320neo
+    code: C
+    seats: 180
+    wide_body: false
+    hold: bulk
+    belt_loaders: {value: 1, todo: "belt loaders used at once (front and rear hold); airport planning doc"}
+    high_loaders: 0
+    catering_trucks: 1
+    own_airstair: false
+    hotel_mode: false
+    apu: true
+    remote_only: false
+    allowed_bridges: [single, dual]
+    min_turn_s: {value: 2700, todo: "minimum turnaround; Airbus A320 AC doc turn-round chart"}
+  - id: B38M
+    name: B737-8
+    code: C
+    seats: 189
+    wide_body: false
+    hold: bulk
+    belt_loaders: {value: 1, todo: "belt loaders used at once; Boeing 737 airport planning doc"}
+    high_loaders: 0
+    catering_trucks: 1
+    own_airstair: false
+    hotel_mode: false
+    apu: true
+    remote_only: false
+    allowed_bridges: [single, dual]
+    min_turn_s: {value: 2700, todo: "minimum turnaround; Boeing 737 turn-round chart"}
+  - id: AT76
+    name: ATR 72-600
+    code: C
+    seats: 72
+    wide_body: false
+    hold: bulk
+    belt_loaders: {value: 1, todo: "loaders for the ATR cargo doors"}
+    high_loaders: 0
+    catering_trucks: 1
+    own_airstair: true
+    hotel_mode: true
+    apu: {value: false, todo: "APU fitted? ATR uses hotel mode on the ground; confirm per operator"}
+    remote_only: true
+    allowed_bridges: []
+    min_turn_s: {value: 1500, todo: "minimum turnaround; ATR airport planning doc"}
+  - id: B788
+    name: B787-8
+    code: E
+    seats: 250
+    wide_body: true
+    hold: uld
+    belt_loaders: 0
+    high_loaders: 2
+    catering_trucks: 2
+    own_airstair: false
+    hotel_mode: false
+    apu: true
+    remote_only: false
+    allowed_bridges: [dual]
+    min_turn_s: {value: 4500, todo: "minimum turnaround; Boeing 787 turn-round chart"}

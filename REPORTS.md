@@ -46,3 +46,71 @@ The suite runs offline: `tests/conftest.py` blocks any non-loopback connection.
 ### Known issue carried to M2
 
 Planning time grows faster than linearly: 1,080 steps take 0.6 s and 3,600 steps take 5.5 s. Each expansion scans the open set for the ready node and copies it. A bank of about 3,000 actions replanned several times per episode (and in check 10) needs this faster. M2 will add a ready-node heap and persistent maps if apron v0 timings show it matters.
+
+## M2: apron v0 (5 Nov 2026)
+
+### What changed
+
+- **Core.** Two extensions:
+  - `Domain(durations=...)` lets durations depend on the aircraft type.
+  - `NumEffect(op="copy")` freezes one fluent into another, e.g. the passenger figure on the load sheet.
+- **Linear executor.** Checks only non-temporal rules, with the clock at the plan's start. Its start times are not a schedule, so they go into the trace only (see ambiguity 5).
+- **`configs/domains/apron/v0/`.** Seven YAML files (infrastructure with road graph, aircraft types, fleets, traffic, durations, rule parameters, environment) and `families/T0.yaml`. The loader reports **101 placeholders**. Numbers the spec gives are used as given: counts, seats, codes, 1–3 sectors, the 06:00–09:30 window.
+- **`nshtn/domains/apron/`:**
+  - `config.py`: pydantic models and cross-checks.
+  - `model.py`: road-graph shortest paths, fleet suppliers, stand preference.
+  - `acdm.py`: TSAT sequencer.
+  - `rules.py`: **C1 to C10** plus four helper guards (`H-*`, which detect when bank-level recursions are complete; not spec rules).
+  - `domain.py`: 86 predicates with role tags, 56 actions, 24 tasks, 57 methods.
+  - `generator.py`: seeded banks.
+- **Task network.** `operate_bank` → stands, crew_control, acdm_sequence, equipment → `turnarounds` (one `turnaround` per tail visit) → `open_turnaround` → arrival → {servicing ∥ loading} → departure. Arrivals that stay past 09:30 run arrival, deboard, unload, park.
+- **v0 scope:**
+  - 10 physical stands: A1–A3 and B1 single bridge; B2 dual bridge; MARS group B3 (B3L and B3R, or B3W for a wide-body); R1–R4 remote.
+  - 4 types: A320neo, B737-8, ATR 72-600, B787-8.
+  - 9 fleets with 56 units.
+
+### T0 over 100 instances (planner only, zero LLM calls)
+
+| Quantity | Mean (min–max) |
+|---|---|
+| Visits / arrivals / departures | 17.0 (12–22) / 12.1 (8–17) / 11.1 (7–15) |
+| Visits dropped by the generator for lack of a stand | 2.7 (0–7) |
+| Plan steps / edges | 607 (445–796) / 1090 (788–1443) |
+| Refinement nodes | 901 (671–1172), with no backtracking |
+| Planning time | 0.36 s (0.22–0.55 s) |
+| Facts in the initial state | 436 (377–494) |
+| Distinct action sequences | 100 of 100 |
+
+### Tests run
+
+`uv run pytest`: **167 passed** in about 23 s. ruff and mypy are clean on 29 source files.
+
+| File | What it covers |
+|---|---|
+| `unit/test_apron_rules.py` | 46 cases for C1–C10 and H-*. A meta-test fails if any registered rule lacks a passing or a failing case. |
+| `unit/test_apron_model.py` | Config and placeholders; v0 scope; domain integrity (every action has a duration, every guard exists); MARS and stand compatibility; stand preference; sequencer property test (TSAT ≥ TOBT, CTOT respected, runway spacing; 100 examples); generator determinism |
+| `integration/test_apron_t0.py` | T0 on 20 seeds: every departure departs, every arrival is deboarded and unloaded, terminators stay on stand, every unit is released, zero LLM calls. 10 seeds: no stand conflict (C7 windows with buffer) and every unit comes from the right supplier. Turnaround order checks. Same seed gives the same trace hash. |
+
+### Ambiguities and how they were resolved
+
+1. **Fleet count (PLAN A8 revised).** The spec says 8 fleets for M2. With stand GPUs as the 8th fleet and no stairs, narrow-bodies cannot use remote stands, and **23% of generated visits found no stand**. Lowering the tail count to 9 still dropped 5% and halved the bank. v0 therefore has 9 fleets: apron buses and **passenger stairs** are in; mobile GPUs move to M4 with T2 (stand GPUs, APU and ATR hotel mode power aircraft in v0). Drops fell to 2.7 per instance; the rest are mostly B787s competing for the two dual-bridge positions.
+2. **Wide-body catering trucks.** Halving the spec's "2 of 10 wide-body capable" gave 1, but a B787 needs two trucks at once, so every B787 was unserviceable. v0 keeps 2. The planner's failure diagnosis found this, pinning `cater(V08a)`.
+3. **Servicing and loading** are unordered at phase level. Boarding after cleaning and catering, and loading after unloading, come from preconditions and appear as causal edges (PLAN A12).
+4. **Helper guards.** Bank-level tasks recurse over pending visits. "Nothing pending" needs a universally quantified test, written as helper guards `H-*` in the rule registry. They are not spec rules and carry no validator checks.
+5. **Timing in M2.**
+   - C9 checks only the upper edge of the TSAT window while planning; the lower edge applies when `executing`.
+   - C5 projects off-block from max(now, TSAT).
+   - The linear executor keeps the clock at the bank's start, because its start times have no release times or resource calendars.
+   - Timing compliance is M3's job.
+6. **Unit choice.** The binder offers at most 3 unit combinations per method (`max_unit_alternatives`), and the planner has a `node_budget` (50,000). Both are in config. Without them, one unrelated failure made depth-first backtracking run for minutes, retrying equivalent unit choices across earlier visits.
+7. **Rules deferred.** Rules needing data that v0 does not model yet: C1's hazard zone uses a configured list of barred fleets until the servicing layout arrives (M7). C6's air-start requirement cannot be met in v0 (air-start units arrive in M7). C10's holdover belongs to the cold profile.
+
+### Found along the way
+
+- **mypy caught a real bug.** In 9 action schemas the rule ids had landed in the delete-list position, so those guards would never have run. All guard lists are now keyword arguments.
+- **Timing gap.** With placeholder durations run back to back and no scheduler, **60% of departures would push back more than 5 minutes after TSAT** (median 10 minutes). This is not a planner result. M3 must check it with the CP-SAT schedule before reading anything into it, and it depends on calibrating the durations against the ground times.
+
+### Carried to M3
+
+- **Guards and plan edges.** Guards read facts opaquely, so C1's "catering not in the hazard zone while fuel flows" does not become a plan edge. The scheduler needs explicit disjunctive constraints for guard-coupled actions.
+- **Unit-induced edges.** Unit choice adds causal edges between visits (the same belt loader serves two aircraft in sequence). When CP-SAT reassigns units within a fleet, it must be free to drop edges that exist only because of unit facts.

@@ -1,0 +1,53 @@
+# Apron v0: 10 physical stands on one synthetic sector of a Delhi-like hub.
+# 6 contact stands on two piers (5 single bridge, 1 dual bridge wide stand) and
+# 4 remote stands. One MARS group (B3): either one wide-body on B3W, or two
+# narrow-bodies on B3L and B3R; B3W is an overlay of B3L and B3R, not a 7th stand.
+# This is a planning benchmark, not a real airport layout.
+
+geometry_calibrated: {value: false, todo: "stand layout and road graph are synthetic; replace with a measured sector if one becomes available"}
+
+stands:
+  - {id: A1,  pier: A, kind: contact, max_code: C, bridge: single, hydrant: true,  gpu: true,  pca: true,  taxilane: TL1, road_node: NA1}
+  - {id: A2,  pier: A, kind: contact, max_code: C, bridge: single, hydrant: true,  gpu: true,  pca: true,  taxilane: TL1, road_node: NA2}
+  - {id: A3,  pier: A, kind: contact, max_code: C, bridge: single, hydrant: true,  gpu: true,  pca: false, taxilane: TL1, road_node: NA3, cul_de_sac_neighbour: A2}
+  - {id: B1,  pier: B, kind: contact, max_code: C, bridge: single, hydrant: true,  gpu: true,  pca: true,  taxilane: TL2, road_node: NB1}
+  - {id: B2,  pier: B, kind: contact, max_code: E, bridge: dual,   hydrant: true,  gpu: true,  pca: true,  taxilane: TL2, road_node: NB2}
+  - {id: B3L, pier: B, kind: contact, max_code: C, bridge: single, hydrant: true,  gpu: true,  pca: false, taxilane: TL2, road_node: NB3, mars_group: M1, mars_slot: L}
+  - {id: B3R, pier: B, kind: contact, max_code: C, bridge: single, hydrant: false, gpu: true,  pca: false, taxilane: TL2, road_node: NB3, mars_group: M1, mars_slot: R}
+  - {id: B3W, pier: B, kind: contact, max_code: E, bridge: dual,   hydrant: true,  gpu: true,  pca: true,  taxilane: TL2, road_node: NB3, mars_group: M1, mars_slot: W}
+  - {id: R1,  kind: remote, max_code: C, bridge: none, hydrant: false, gpu: false, pca: false, taxilane: TL3, road_node: NR1}
+  - {id: R2,  kind: remote, max_code: C, bridge: none, hydrant: false, gpu: false, pca: false, taxilane: TL3, road_node: NR2}
+  - {id: R3,  kind: remote, max_code: C, bridge: none, hydrant: true,  gpu: false, pca: false, taxilane: TL3, road_node: NR3}
+  - {id: R4,  kind: remote, max_code: E, bridge: none, hydrant: true,  gpu: false, pca: false, taxilane: TL3, road_node: NR4}
+
+# Depots per owning organisation (road node).
+depots:
+  H1:   NDH1
+  H2:   NDH2
+  FUEL: NDF
+  CAT:  NDC
+  APT:  NDB
+
+# Service-road graph. Travel times in seconds for a ground vehicle; synthetic.
+road_nodes: [NA1, NA2, NA3, NB1, NB2, NB3, NR1, NR2, NR3, NR4, NDH1, NDH2, NDF, NDC, NDB, J1, J2, J3, J4, J5]
+road_edges:
+  - {a: NDH1, b: J1, travel_s: 60}
+  - {a: NDH2, b: J2, travel_s: 60}
+  - {a: NDF,  b: J1, travel_s: 90}
+  - {a: NDC,  b: J2, travel_s: 90}
+  - {a: NDB,  b: J3, travel_s: 60}
+  - {a: J1,   b: J2, travel_s: 120}
+  - {a: J1,   b: J3, travel_s: 90}
+  - {a: J2,   b: J4, travel_s: 90}
+  - {a: J3,   b: J4, travel_s: 150, crosses_taxilane: TL2}
+  - {a: J4,   b: J5, travel_s: 180, crosses_taxilane: TL3}
+  - {a: J3,   b: NA1, travel_s: 30}
+  - {a: NA1,  b: NA2, travel_s: 30}
+  - {a: NA2,  b: NA3, travel_s: 30}
+  - {a: J4,   b: NB1, travel_s: 30}
+  - {a: NB1,  b: NB2, travel_s: 40}
+  - {a: NB2,  b: NB3, travel_s: 40}
+  - {a: J5,   b: NR1, travel_s: 40}
+  - {a: NR1,  b: NR2, travel_s: 40}
+  - {a: NR2,  b: NR3, travel_s: 40}
+  - {a: NR3,  b: NR4, travel_s: 40}

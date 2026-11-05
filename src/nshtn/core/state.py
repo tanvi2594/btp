@@ -128,7 +128,7 @@ class State:
         facts = (self.facts - frozenset(ga.delete)) | frozenset(ga.add)
         fluents = dict(self.fluents)
         for eff in ga.num_effects:
-            fluents[eff.key] = eff.apply(fluents.get(eff.key))
+            fluents[eff.key] = eff.apply(fluents.get(eff.key), self.fluents)
         return replace(
             self,
             facts=facts,

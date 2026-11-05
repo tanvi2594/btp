@@ -1,0 +1,51 @@
+# Synthetic morning bank for apron v0. Spec defaults at full scale: about 45
+# departures and 40 arrivals, 30 tails flying 1 to 3 sectors, 06:00 to 09:30 local.
+# v0 halves the tail count for 10 stands.
+window_start: "06:00"
+window_end: "09:30"
+tails: {value: 15, todo: "v0 tail count (spec: 30 at full scale on 20 stands)"}
+
+organisations: [AOC, H1, H2, FUEL, CAT, APT, ATC, MRO, CREW, SEC]
+
+airlines:
+  - id: FSC
+    kind: full_service
+    handler: H1
+    share: {value: 0.35, todo: "share of tails per airline"}
+    type_mix: {A320N: 0.8, B788: 0.2}
+    international_share: {value: 0.3, todo: "share of international sectors"}
+  - id: LCC
+    kind: low_cost
+    handler: H2
+    share: {value: 0.35, todo: "share of tails per airline"}
+    type_mix: {B38M: 0.6, A320N: 0.4}
+    international_share: {value: 0.1, todo: "share of international sectors"}
+  - id: REG
+    kind: regional_turboprop
+    handler: H2
+    share: {value: 0.2, todo: "share of tails per airline"}
+    type_mix: {AT76: 1.0}
+    international_share: 0.0
+  - id: FWB
+    kind: foreign_widebody
+    handler: H1
+    share: {value: 0.1, todo: "share of tails per airline"}
+    type_mix: {B788: 1.0}
+    international_share: 1.0
+
+# movements of a tail at this airport inside the window (each sector is one movement here)
+movements_per_tail: {1: {value: 0.2, todo: "weight"}, 2: {value: 0.3, todo: "weight"}, 3: {value: 0.5, todo: "weight"}}
+overnight_share: {value: 0.4, todo: "share of tails parked overnight on a stand (first movement is a departure)"}
+first_arrival_s: {min: {value: 0, todo: "earliest first arrival after window start"}, max: {value: 5400, todo: "latest first arrival"}}
+first_departure_s: {min: {value: 1800, todo: "earliest departure of an overnight tail"}, max: {value: 7200, todo: "latest"}}
+away_s: {min: {value: 5400, todo: "time between a departure and the same tail's next arrival"}, max: {value: 9000, todo: "max"}}
+turn_slack_s: {min: {value: 0, todo: "scheduled ground time above the minimum turn"}, max: {value: 1800, todo: "max"}}
+taxi_in_s: {value: 300, todo: "taxi-in time for in-block estimate"}
+taxi_out_s: {value: 600, todo: "taxi-out time for TSAT and slot checks"}
+load_factor: {min: {value: 0.7, todo: "passenger load factor"}, max: {value: 0.95, todo: "max"}}
+bags_per_pax: {value: 0.8, todo: "checked bags per passenger"}
+ctot_share: {value: 0.2, todo: "share of departures carrying an ATFM slot"}
+ctot_offset_s: {min: {value: 0, todo: "CTOT later than TOBT plus taxi"}, max: {value: 900, todo: "max"}}
+crew:
+  offblock_margin_s: {min: {value: 3600, todo: "latest allowed off-block after STD, from FDP limits"}, max: {value: 14400, todo: "max"}}
+  cat3b_share: {value: 0.7, todo: "share of crews with both pilots CAT IIIB qualified"}

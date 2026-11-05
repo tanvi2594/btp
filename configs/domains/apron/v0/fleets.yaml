@@ -1,0 +1,44 @@
+# The v0 fleets: the spec's 8 plus passenger stairs, brought forward from M4 because
+# without them narrow-bodies cannot use remote stands and about a quarter of visits find
+# no stand (REPORTS.md, M2). Counts are half the spec's full-scale counts, rounded up
+# (10 of 20 stands). Mobile GPUs and ambulifts arrive in M4; water, lavatory, air-start
+# units and cleaning crews in M7.
+# Owners follow the spec's organisation table: handlers own ramp equipment, the fuel
+# company owns hydrant dispensers and bowsers, the caterer owns high-lifts and the
+# airport operator owns the apron buses.
+scaled_counts: {value: true, todo: "v0 counts are half the full-scale counts; confirm or set per fleet"}
+
+fleets:
+  - id: tug
+    owners: {H1: 3, H2: 2}
+    compatible_types: [A320N, B38M, AT76, B788]
+    special: {wide_rated: 1}            # spec: 2 of 10 wide-body rated at full scale
+    special_needed_by: [B788]
+  - id: belt_loader
+    owners: {H1: 6, H2: 5}
+    compatible_types: [A320N, B38M, AT76]
+  - id: high_loader
+    owners: {H1: 2, H2: 2}
+    compatible_types: [B788]
+  - id: baggage_tractor
+    owners: {H1: 6, H2: 6}
+    compatible_types: [A320N, B38M, AT76, B788]
+  - id: hydrant_dispenser
+    owners: {FUEL: 4}
+    compatible_types: [A320N, B38M, AT76, B788]
+    needs_stand: hydrant
+  - id: bowser
+    owners: {FUEL: 2}
+    compatible_types: [A320N, B38M, AT76, B788]
+  - id: catering_highlift
+    owners: {CAT: 5}
+    compatible_types: [A320N, B38M, AT76, B788]
+    special: {wide_capable: 2}          # spec: 2 of 10 at full scale; not halved, a B787 needs two at once
+    special_needed_by: [B788]
+  - id: apron_bus
+    owners: {APT: 7}
+    compatible_types: [A320N, B38M, AT76, B788]
+    capacity_pax: {value: 80, todo: "spec gives 50 to 110 passengers per bus; set the mix"}
+  - id: passenger_stairs
+    owners: {H1: 3, H2: 3}
+    compatible_types: [A320N, B38M, B788]   # the ATR uses its own airstair

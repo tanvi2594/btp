@@ -1,0 +1,87 @@
+from __future__ import annotations
+
+import itertools
+
+from hypothesis import given, settings
+from hypothesis import strategies as st
+
+from nshtn.config import CalibrationError
+from nshtn.domains.apron.acdm import Departure, sequence
+from nshtn.domains.apron.config import load_apron
+from nshtn.domains.apron.domain import build_domain
+from nshtn.domains.apron.generator import generate
+from nshtn.domains.apron.model import ApronModel
+from nshtn.domains.apron.rules import mars_conflict, stand_compatibility
+
+LOADED = load_apron()
+CFG = LOADED.cfg
+
+
+def test_config_loads_with_placeholders_reported() -> None:
+    assert len(LOADED.todos) > 50
+    assert any(t.path.startswith("durations.") for t in LOADED.todos)
+    try:
+        load_apron(strict_calibration=True)
+    except CalibrationError:
+        pass
+    else:
+        raise AssertionError("strict calibration must refuse placeholders")
+
+
+def test_v0_scope() -> None:
+    assert {t.id for t in CFG.aircraft_types.types} == {"A320N", "B38M", "AT76", "B788"}
+    physical = {s.id for s in CFG.infrastructure.stands if s.mars_slot != "W"}
+    assert len(physical) == 11  # 10 physical stands: the MARS group B3 counts as B3L and B3R
+    assert len(CFG.fleets.fleets) == 9  # spec's 8 plus passenger stairs (REPORTS.md M2)
+
+
+def test_domain_is_well_formed() -> None:
+    domain = build_domain(CFG)
+    assert domain.validate() == []
+    for action in domain.actions.values():
+        assert action.name in CFG.durations.actions, f"no duration for {action.name}"
+        assert set(action.guards) <= set(domain.rules.ids())
+
+
+def test_stand_rules() -> None:
+    assert mars_conflict(CFG, "B3W", "B3L") and mars_conflict(CFG, "B3R", "B3W")
+    assert not mars_conflict(CFG, "B3L", "B3R") and not mars_conflict(CFG, "A1", "A2")
+    assert stand_compatibility(CFG, "B788", "B2") is None
+    assert stand_compatibility(CFG, "AT76", "R1") is None
+    assert stand_compatibility(CFG, "B788", "B3L") is not None
+
+
+def test_stand_preference_puts_contact_first() -> None:
+    model = ApronModel(CFG)
+    order = model.stand_preference("A320N")
+    assert order[0] in {"A1", "A2", "A3", "B1", "B3L", "B3R"}
+    assert order.index("R1") > order.index("A1")
+    assert all(CFG.stand(s).kind == "remote" for s in model.stand_preference("AT76"))
+    assert model.travel_s("A1", "A1") == 0 and model.travel_s("DEP_H1", "R4") > model.travel_s("DEP_H1", "A1")
+
+
+@settings(max_examples=100, deadline=None)
+@given(
+    tobts=st.lists(st.integers(21600, 34200), min_size=1, max_size=25),
+    per_hour=st.integers(5, 40),
+    ctot_flags=st.lists(st.booleans(), min_size=25, max_size=25),
+)
+def test_sequencer_respects_tobt_and_runway_spacing(tobts: list[int], per_hour: int, ctot_flags: list[bool]) -> None:
+    taxi = 600
+    deps = [Departure(f"V{i}", t, t + taxi + 300 if ctot_flags[i] else None) for i, t in enumerate(tobts)]
+    tsat = sequence(deps, per_hour=per_hour, taxi_out_s=taxi)
+    assert set(tsat) == {d.visit for d in deps}
+    for d in deps:
+        assert tsat[d.visit] >= d.tobt
+        if d.ctot is not None:
+            assert tsat[d.visit] + taxi >= d.ctot
+    takeoffs = sorted(t + taxi for t in tsat.values())
+    spacing = 3600 / per_hour
+    assert all(b - a >= spacing - 1 for a, b in itertools.pairwise(takeoffs))
+
+
+def test_generator_is_deterministic_and_seed_sensitive() -> None:
+    a, b, c = generate(CFG, 5), generate(CFG, 5), generate(CFG, 6)
+    assert a == b
+    assert a != c
+    assert all(v.tsat is None or v.tsat >= (v.tobt or 0) for v in a.visits)

@@ -1,0 +1,12 @@
+# A-CDM sequencer and weather for v0. T0 runs in clear weather with no alert.
+acdm:
+  runway_departures_per_hour: {value: 30, todo: "single-runway departure capacity, normal visibility"}
+  runway_departures_per_hour_lvp: {value: 15, todo: "departure capacity under LVP"}
+weather:
+  lvp: false
+  alert_level: 0
+  wind_kt: {value: 10, todo: "surface wind for wind-limit rules (M7)"}
+planner:
+  d_max: 60                   # bank-level recursion over visits plus the turnaround depth
+  node_budget: 50000          # refinement nodes before planning gives up (bounds backtracking)
+  max_unit_alternatives: 3    # unit combinations a binder offers per method; CP-SAT re-optimises units

@@ -11,13 +11,14 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from nshtn.core.actions import ActionSchema, GroundAction, GroundedAction
+from nshtn.core.actions import ActionSchema, DurationSpec, GroundAction, GroundedAction
 from nshtn.core.methods import Method
 from nshtn.core.rules import RuleContext, RuleRegistry, RuleResult
 from nshtn.core.state import Atom, Literal, Predicate, State, TypeDef, is_var
 from nshtn.core.tasks import TaskInstance, TaskSchema
 
 ConditionsFn = Callable[[State], Mapping[str, Any]]
+DurationFn = Callable[[GroundAction, State], DurationSpec]
 
 
 @dataclass(frozen=True)
@@ -44,6 +45,7 @@ class Domain:
         rules: RuleRegistry,
         params: Mapping[str, Any] | None = None,
         conditions: ConditionsFn | None = None,
+        durations: DurationFn | None = None,
     ) -> None:
         self.name = name
         self.types = {t.name: t for t in types}
@@ -57,6 +59,7 @@ class Domain:
         self.rules = rules
         self.params: Mapping[str, Any] = dict(params or {})
         self._conditions = conditions
+        self._durations = durations
         self._ground_cache: dict[GroundAction, GroundedAction] = {}
         overlap = set(self.actions) & set(self.tasks)
         if overlap:
@@ -108,6 +111,12 @@ class Domain:
             cached = self.actions[ga.name].ground(ga.args)
             self._ground_cache[ga] = cached
         return cached
+
+    def duration(self, action: GroundAction, state: State) -> DurationSpec:
+        """The duration distribution of ``action`` (may depend on, e.g., aircraft type)."""
+        if self._durations is not None:
+            return self._durations(action, state)
+        return self.actions[action.name].duration
 
     def rule_context(self, state: State) -> RuleContext:
         conditions = self._conditions(state) if self._conditions else {}

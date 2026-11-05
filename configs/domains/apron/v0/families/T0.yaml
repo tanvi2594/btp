@@ -1,0 +1,7 @@
+id: T0
+domain: apron
+description: Nothing goes wrong; stochastic durations, counts and inbound times only.
+handled_by: planner
+analogue: [L0, W0]
+traps: []
+faults: []

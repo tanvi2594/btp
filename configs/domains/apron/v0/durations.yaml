@@ -1,0 +1,56 @@
+# Action durations in seconds: lognormal median and shape. Every value is a
+# placeholder until calibrated from the manufacturers' turn-round charts (medians)
+# and the EUROCONTROL turnaround percentiles (spread); see PLAN.md calibration.
+default_sigma: {value: 0.25, todo: "lognormal shape for service durations"}
+actions:
+  allocate_stand:      {median_s: 0}
+  confirm_crew:        {median_s: 0}
+  publish_tsat:        {median_s: 0}
+  open_turnaround:     {median_s: 0}
+  on_block:            {median_s: {value: 60, todo: "on-block to engines shut down"}}
+  shut_down_engines:   {median_s: {value: 60, todo: "engine shutdown"}}
+  beacon_off:          {median_s: {value: 10, todo: "beacon off after shutdown"}}
+  place_chocks:        {median_s: {value: 60, todo: "chocks"}}
+  place_cones:         {median_s: {value: 90, todo: "cones"}}
+  connect_bridge:      {median_s: {value: 120, todo: "bridge docking"}}
+  deploy_airstair:     {median_s: {value: 60, todo: "ATR airstair"}}
+  connect_stand_gpu:   {median_s: {value: 120, todo: "fixed GPU connection"}}
+  start_apu:           {median_s: {value: 90, todo: "APU start"}}
+  start_hotel_mode:    {median_s: {value: 30, todo: "ATR hotel mode"}}
+  connect_pca:         {median_s: {value: 120, todo: "PCA connection"}}
+  position_unit:       {median_s: {value: 240, todo: "vehicle travel and positioning; replaced by road-graph travel in M3"}}
+  release_unit:        {median_s: {value: 60, todo: "vehicle removal"}}
+  deboard_bridge:      {median_s: {value: 600, todo: "deboarding by bridge"}, by_type: {AT76: 300, B788: 900}}
+  deboard_bus:         {median_s: {value: 900, todo: "deboarding by stairs or airstair to buses, all trips"}, by_type: {AT76: 420}}
+  unload_bulk:         {median_s: {value: 900, todo: "bulk unloading"}, by_type: {AT76: 480}}
+  unload_uld:          {median_s: {value: 1200, todo: "ULD unloading, two high loaders"}}
+  transit_check:       {median_s: {value: 900, todo: "transit check"}, by_type: {B788: 1500}}
+  technical_release:   {median_s: {value: 120, todo: "release signature"}}
+  clean_cabin:         {median_s: {value: 900, todo: "cabin cleaning"}, by_type: {AT76: 480, B788: 1800}}
+  cater_one:           {median_s: {value: 900, todo: "catering one truck"}}
+  cater_two:           {median_s: {value: 1500, todo: "catering two trucks, B787"}}
+  start_fuelling:      {median_s: {value: 120, todo: "hose connection"}}
+  finish_fuelling:     {median_s: {value: 1080, todo: "fuel flow"}, by_type: {AT76: 600, B788: 1800}}
+  load_bulk:           {median_s: {value: 1200, todo: "bulk loading"}, by_type: {AT76: 600}}
+  load_uld:            {median_s: {value: 1500, todo: "ULD loading"}}
+  crew_board:          {median_s: {value: 300, todo: "crew boarding and checks"}}
+  board_bridge:        {median_s: {value: 1200, todo: "zone boarding by bridge"}, by_type: {AT76: 600, B788: 2100}}
+  board_bus:           {median_s: {value: 1500, todo: "boarding by buses and stairs or airstair"}, by_type: {AT76: 900}}
+  gate_close:          {median_s: {value: 60, todo: "gate close"}}
+  issue_loadsheet:     {median_s: {value: 300, todo: "load sheet from final figures"}}
+  sign_loadsheet:      {median_s: {value: 60, todo: "captain signature"}}
+  close_doors:         {median_s: {value: 120, todo: "doors closed"}}
+  secure_parked:       {median_s: {value: 120, todo: "parked aircraft secured"}}
+  retract_bridge:      {median_s: {value: 90, todo: "bridge retraction"}}
+  stow_airstair:       {median_s: {value: 30, todo: "airstair stowed"}}
+  connect_stairs:      {median_s: {value: 60, todo: "stairs placed at the door"}}
+  remove_stairs:       {median_s: {value: 60, todo: "stairs pulled back"}}
+  release_bus:         {median_s: {value: 30, todo: "bus leaves"}}
+  disconnect_stand_gpu: {median_s: {value: 60, todo: "GPU off"}}
+  stop_hotel_mode:     {median_s: {value: 30, todo: "hotel mode off before start"}}
+  disconnect_pca:      {median_s: {value: 60, todo: "PCA off"}}
+  remove_cones:        {median_s: {value: 60, todo: "cones removed"}}
+  remove_chocks:       {median_s: {value: 30, todo: "chocks removed"}}
+  request_startup:     {median_s: {value: 60, todo: "ATC start-up approval"}}
+  pushback:            {median_s: {value: 240, todo: "pushback"}, by_type: {B788: 360}}
+  taxi_out:            {median_s: {value: 600, todo: "taxi to runway"}}

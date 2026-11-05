@@ -1,8 +1,13 @@
-"""Plan executor without resources or failures, used until the SimPy engine (M3).
+"""Plan executor without resources, failures or a timing model, used until the SimPy
+engine and CP-SAT scheduler (M3).
 
 Steps run in the plan's progression order. Each starts when its predecessors (plan
 edges) have finished, and its duration is drawn from the ``durations`` stream. Every
-action is checked for applicability against the current state before it is applied.
+action is checked against the state before it is applied, but only for the
+non-temporal rules and with the clock left at the plan's start: without release times
+(TSAT windows, slots) and resource calendars the start times here are not a schedule,
+so they go into the trace only. Timing (C5 duty at off-block, C9, C10) is checked by
+the scheduler and the SimPy engine.
 """
 
 from __future__ import annotations
@@ -35,14 +40,14 @@ def execute_linear(
     end: dict[int, int] = {}
     start_time = state.time
     for step in plan.steps:
-        app = domain.applicable(state, step.action)
-        if not app.ok:
-            trace.emit("action_failed", state.time, step=step.index, action=str(step.action), reason=app.reason)
-            return ExecResult(False, state, max(end.values(), default=start_time) - start_time, step.index, app.reason)
         start = max((end[p] for p in preds[step.index]), default=start_time)
-        duration = domain.actions[step.action.name].duration.sample(rng)
+        app = domain.applicable(state, step.action, temporal=False)
+        if not app.ok:
+            trace.emit("action_failed", start, step=step.index, action=str(step.action), reason=app.reason)
+            return ExecResult(False, state, max(end.values(), default=start_time) - start_time, step.index, app.reason)
+        duration = domain.duration(step.action, state).sample(rng)
         end[step.index] = start + duration
-        state = domain.apply(state, step.action).with_time(max(state.time, end[step.index]))
+        state = domain.apply(state, step.action)
         trace.emit("action", start, step=step.index, action=str(step.action), end=end[step.index], task=step.parent)
-    makespan = max(end.values(), default=start_time) - start_time
-    return ExecResult(True, state, makespan)
+    finish = max(end.values(), default=start_time)
+    return ExecResult(True, state.with_time(finish), finish - start_time)

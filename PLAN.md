@@ -434,7 +434,7 @@ def run_paired(cfg: ExperimentCfg) -> Path   # (family, instance seed, method, r
 |---|---|---|---|
 | Stands | 10: 6 contact (5 single, 1 dual) and 4 remote; 1 MARS group | — | 20 as specified |
 | Types | A320neo, B737-8, ATR 72-600, B787-8 | — | plus A321neo, A350-900 |
-| Fleets | 8: tugs, belt loaders, high loaders, tractors and dollies, hydrant dispensers, bowsers, catering high-lifts, GPUs | passenger stairs, apron buses, ambulifts (needed by T1 and T10) | plus water, lavatory, air-start units, cleaning crews (14) |
+| Fleets | 9: tugs, belt loaders, high loaders, tractors and dollies, hydrant dispensers, bowsers, catering high-lifts, apron buses, **passenger stairs** (see A8) | mobile GPUs, ambulifts (needed by T1, T2 and T10) | plus water, lavatory, air-start units, cleaning crews (14) |
 | Rules | C1 to C10 | — | C11 to C25 |
 | Staff | aggregate counts | licensed engineers, extra loaders for T4 as counts | individuals, qualifications, shifts, breaks |
 | Families | T0 (planner-only) | T1 to T10, verified by the reference proposer, 20 instances each | T11 to T19 |
@@ -449,10 +449,10 @@ Fleet counts for the v0 subset are half of the spec's full-scale counts, rounded
 | Tractors and dollies | 24 | 12 |
 | Hydrant dispensers | 8 | 4 |
 | Bowsers | 4 | 2 |
-| Catering high-lifts | 10 | 5 (1 wide-body capable) |
-| GPUs | 6 | 3 |
-| Passenger stairs (M4) | 12 | 6 |
-| Apron buses (M4) | 14 | 7 |
+| Catering high-lifts | 10 | 5 (2 wide-body capable: a B787 needs two at once) |
+| Apron buses | 14 | 7 |
+| Passenger stairs | 12 | 6 |
+| Mobile GPUs (M4) | 6 | 3 |
 | Ambulifts (M4) | 3 | 2 |
 
 ---
@@ -499,7 +499,7 @@ Each entry gives the options and the chosen one. The choice is always the simple
 | A5 | When a gap is "only temporal" (rung 3) | A gap classifier; or `plan(temporal=False)` succeeds | The planner test. It is deterministic and reuses the planner. |
 | A6 | Predicates that fit none of the six roles | Force each into one of the six; or add `OTHER` | Add `OTHER`, which RAG-2 ignores. |
 | A7 | Numeric conditions (fuel, weights, RVR, duty) under STRIPS regression | Discretise into facts; or a fluents layer read by guards | Fluents plus guards, re-checked by mandatory re-simulation. Regression is exact on the facts layer only, and the paper states this. |
-| A8 | Fleet count: M2 says 8 fleets, but T1 to T10 (M4) need stairs, buses and ambulifts | Fit them into 8; or add 3 in M4 | Add 3 in M4 (2.3). |
+| A8 | Fleet count: M2 says 8 fleets | Keep 8 and accept the drops; lower the tail count; or add passenger stairs | **Revised in M2:** v0 has 9 fleets. Without stairs, narrow-bodies cannot use remote stands and 23% of generated visits find no stand; even 9 tails still drop 5%. Buses are in v0 (remote boarding); stand GPUs, APU and ATR hotel mode power aircraft, so mobile GPUs move to M4 with T2. |
 | A9 | STNU bounds for lognormal durations | Bounds from quantiles; or a fixed ±% | Quantiles `q_lo` and `q_hi` per duration, default 5% and 95%. |
 | A10 | Default numbers the spec does not give (durations, travel speeds, MTBF, limits, costs) | Invent values; or placeholders | Every such number is a `{value, todo}` placeholder, counted by `todo_report`. The spec's own numbers (counts, 1 per 50 seats, MEL 3/10/120 days, LVP behaviour) are used as given. |
 | A11 | 45 departures versus 40 arrivals | Turnaround per flight; or per tail visit | Per tail visit (inbound optional, outbound optional). |

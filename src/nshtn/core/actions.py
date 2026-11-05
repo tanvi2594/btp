@@ -50,24 +50,44 @@ class ResourceNeed(BaseModel):
     count: int = 1
 
 
+NumOp = Lit["set", "inc", "dec", "copy"]
+
+
 @dataclass(frozen=True)
 class NumEffect:
+    """``set``/``inc``/``dec`` take a constant (or a variable bound to an object id);
+    ``copy`` takes a fluent key (may contain variables) whose value before the action
+    is copied, e.g. the passenger figure frozen onto a load sheet."""
+
     key: tuple[str, ...]  # may contain variables
-    op: Lit["set", "inc", "dec"]
-    value: FluentValue  # a constant, or a variable name bound to an object id
+    op: NumOp
+    value: FluentValue | tuple[str, ...]
 
     def ground(self, binding: Binding) -> GroundNumEffect:
-        value = binding.get(self.value, self.value) if isinstance(self.value, str) else self.value
+        if isinstance(self.value, tuple):
+            value: FluentValue | FluentKey = substitute(self.value, binding)
+        elif isinstance(self.value, str):
+            value = binding.get(self.value, self.value)
+        else:
+            value = self.value
         return GroundNumEffect(substitute(self.key, binding), self.op, value)
 
 
 @dataclass(frozen=True)
 class GroundNumEffect:
     key: FluentKey
-    op: Lit["set", "inc", "dec"]
-    value: FluentValue
+    op: NumOp
+    value: FluentValue | FluentKey
 
-    def apply(self, old: FluentValue | None) -> FluentValue:
+    def apply(self, old: FluentValue | None, before: Mapping[FluentKey, FluentValue] | None = None) -> FluentValue:
+        if self.op == "copy":
+            if not isinstance(self.value, tuple):
+                raise TypeError("copy needs a fluent key")
+            if before is None or self.value not in before:
+                raise KeyError(f"copy source {self.value} is not set")
+            return before[self.value]
+        if isinstance(self.value, tuple):
+            raise TypeError(f"{self.op} needs a value, not a fluent key")
         if self.op == "set":
             return self.value
         if not isinstance(self.value, int | float) or isinstance(self.value, bool):

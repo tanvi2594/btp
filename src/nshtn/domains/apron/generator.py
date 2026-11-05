@@ -1,0 +1,330 @@
+"""Seeded instance generator for the apron domain.
+
+One instance is one morning bank: tails with 1 to 3 movements in the window, each tail
+visit a turnaround (inbound and/or outbound), the units of every fleet at their owners'
+depots, a crew pairing per departure, and TSATs from the sequencer. Overnight tails start
+parked on their stand. A visit that cannot get any stand under C7 is dropped together
+with the rest of its tail's rotation, and recorded in ``dropped``.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import numpy as np
+from pydantic import BaseModel, Field
+
+from nshtn.core.actions import GroundAction
+from nshtn.core.planner import TaskNetwork
+from nshtn.core.rules import RuleContext
+from nshtn.core.state import Atom, FluentKey, FluentValue, State
+from nshtn.core.tasks import TaskInstance
+from nshtn.domains.apron.acdm import Departure, sequence
+from nshtn.domains.apron.config import ApronConfig
+from nshtn.domains.apron.model import UNIT_FLEETS, ApronModel, depot_id
+from nshtn.domains.apron.rules import SPECIAL, c7_stand
+from nshtn.seeding import Streams
+
+BANK = "BANK"
+MEL_ITEMS = ("autoland", "apu")
+UNIT_PREFIX = {
+    "tug": "TUG",
+    "belt_loader": "BLD",
+    "high_loader": "HLD",
+    "baggage_tractor": "TRC",
+    "hydrant_dispenser": "HYD",
+    "bowser": "BWS",
+    "catering_highlift": "CAT",
+    "apron_bus": "BUS",
+    "passenger_stairs": "STR",
+}
+
+
+class VisitInfo(BaseModel):
+    id: str
+    tail: str
+    airline: str
+    ac_type: str
+    handler: str
+    overnight: bool
+    inbound: bool
+    outbound: bool
+    sibt: int
+    sobt: int
+    tobt: int | None = None
+    tsat: int | None = None
+    ctot: int | None = None
+    international: bool = False
+    crew: str | None = None
+    pax: int = 0
+    bags: int = 0
+    stand: str | None = None  # set for overnight visits (already parked)
+
+
+class ApronInstance(BaseModel):
+    seed: int
+    profile: str
+    objects: dict[str, str]
+    facts: list[tuple[str, ...]]
+    fluents: list[tuple[tuple[str, ...], Any]]
+    visits: list[VisitInfo]
+    dropped: list[str] = Field(default_factory=list)  # visits dropped for lack of a stand
+
+    def state(self) -> State:
+        return State.build(self.objects, self.facts, dict(self.fluents), time=self.start_s)
+
+    start_s: int = 0
+
+    @property
+    def arrivals(self) -> int:
+        return sum(v.inbound for v in self.visits)
+
+    @property
+    def departures(self) -> int:
+        return sum(v.outbound for v in self.visits)
+
+
+def network() -> TaskNetwork:
+    return TaskNetwork.sequence(TaskInstance.of("operate_bank", BANK))
+
+
+def _uniform_int(rng: np.random.Generator, lo: int, hi: int) -> int:
+    return int(rng.integers(lo, hi + 1)) if hi > lo else lo
+
+
+def _choice(rng: np.random.Generator, weights: dict[Any, float]) -> Any:
+    keys = list(weights)
+    p = np.array([weights[k] for k in keys], dtype=float)
+    return keys[int(rng.choice(len(keys), p=p / p.sum()))]
+
+
+def _static(cfg: ApronConfig) -> tuple[dict[str, str], list[Atom], dict[FluentKey, FluentValue]]:
+    objects: dict[str, str] = {BANK: "bank"}
+    facts: list[Atom] = []
+    fluents: dict[FluentKey, FluentValue] = {}
+    for org in cfg.traffic.organisations:
+        objects[org] = "org"
+    for org in cfg.infrastructure.depots:
+        objects[depot_id(org)] = "depot"
+    for s in cfg.infrastructure.stands:
+        objects[s.id] = "stand"
+        facts.append(("stand_free", s.id))
+        for flag, fact in (
+            (s.bridge != "none", "stand_bridge"),
+            (s.hydrant, "stand_hydrant"),
+            (s.gpu, "stand_gpu"),
+            (s.pca, "stand_pca"),
+        ):
+            if flag:
+                facts.append((fact, s.id))
+    for t in cfg.aircraft_types.types:
+        objects[t.id] = "actype"
+        for flag, fact in (
+            (t.own_airstair, "own_airstair"),
+            (t.hotel_mode, "hotel_capable"),
+            (t.apu, "has_apu"),
+            (t.hold == "bulk", "hold_bulk"),
+            (t.hold == "uld", "hold_uld"),
+            (t.catering_trucks >= 2, "two_caterers"),
+        ):
+            if flag:
+                facts.append((fact, t.id))
+    for item in MEL_ITEMS:
+        objects[item] = "mel_item"
+    for fleet in cfg.fleets.fleets:
+        if fleet.id not in UNIT_FLEETS:
+            raise ValueError(f"fleet {fleet.id} has no unit type in this profile")
+        special_left = sum(fleet.special.values())
+        for org, count in fleet.owners.items():
+            for i in range(count):
+                unit = f"{UNIT_PREFIX[fleet.id]}_{org}_{i + 1:02d}"
+                objects[unit] = fleet.id
+                facts += [
+                    ("unit_ok", unit),
+                    ("unit_free", unit),
+                    ("owned_by", unit, org),
+                    ("unit_at", unit, depot_id(org)),
+                ]
+                fluents[("unit_uses", unit)] = 0
+                if special_left > 0:
+                    facts.append((SPECIAL, unit))
+                    special_left -= 1
+    weather = cfg.environment.weather
+    fluents |= {("lvp",): weather.lvp, ("alert_level",): weather.alert_level, ("wind_kt",): weather.wind_kt}
+    return objects, facts, fluents
+
+
+def _rotation(cfg: ApronConfig, rng: np.random.Generator, tail: str) -> list[VisitInfo]:
+    tr = cfg.traffic
+    airline = _choice(rng, {a.id: a.share for a in tr.airlines})
+    line = next(a for a in tr.airlines if a.id == airline)
+    ac_type = _choice(rng, line.type_mix)
+    min_turn = cfg.type(ac_type).min_turn_s
+    n_moves = int(_choice(rng, {int(k): v for k, v in tr.movements_per_tail.items()}))
+    overnight = bool(rng.random() < tr.overnight_share)
+
+    events: list[tuple[str, int]] = []
+    if overnight:
+        events.append(("dep", tr.start_s + _uniform_int(rng, tr.first_departure_s.min, tr.first_departure_s.max)))
+    else:
+        events.append(("arr", tr.start_s + _uniform_int(rng, tr.first_arrival_s.min, tr.first_arrival_s.max)))
+    while len(events) < n_moves:
+        kind, t = events[-1]
+        if kind == "dep":
+            nxt = ("arr", t + _uniform_int(rng, tr.away_s.min, tr.away_s.max))
+        else:
+            nxt = ("dep", t + min_turn + _uniform_int(rng, tr.turn_slack_s.min, tr.turn_slack_s.max))
+        if nxt[1] > tr.end_s:
+            break
+        events.append(nxt)
+
+    visits: list[VisitInfo] = []
+    i = 0
+    while i < len(events):
+        kind, t = events[i]
+        vid = f"V{tail[1:]}{chr(ord('a') + len(visits))}"
+        base: dict[str, Any] = {
+            "id": vid,
+            "tail": tail,
+            "airline": airline,
+            "ac_type": ac_type,
+            "handler": line.handler,
+        }
+        if kind == "dep":  # overnight first departure
+            visits.append(
+                VisitInfo(**base, overnight=True, inbound=False, outbound=True, sibt=tr.start_s - 3600, sobt=t)
+            )
+            i += 1
+        elif i + 1 < len(events):  # arrival then departure
+            visits.append(
+                VisitInfo(**base, overnight=False, inbound=True, outbound=True, sibt=t, sobt=events[i + 1][1])
+            )
+            i += 2
+        else:  # arrival that stays beyond the window
+            visits.append(
+                VisitInfo(**base, overnight=False, inbound=True, outbound=False, sibt=t, sobt=tr.end_s + 3600)
+            )
+            i += 1
+    for v in visits:
+        if v.outbound:
+            v.international = bool(rng.random() < line.international_share)
+        seats = cfg.type(ac_type).seats
+        v.pax = round(seats * float(rng.uniform(tr.load_factor.min, tr.load_factor.max)))
+        v.bags = round(v.pax * tr.bags_per_pax)
+        if v.outbound:
+            v.tobt = v.sobt
+            if rng.random() < tr.ctot_share:
+                v.ctot = v.sobt + tr.taxi_out_s + _uniform_int(rng, tr.ctot_offset_s.min, tr.ctot_offset_s.max)
+    return visits
+
+
+def _start(cfg: ApronConfig, v: VisitInfo) -> int:
+    return v.sobt - cfg.type(v.ac_type).min_turn_s if v.overnight else v.sibt
+
+
+def generate(cfg: ApronConfig, seed: int) -> ApronInstance:
+    rng = Streams(seed).get("generator")
+    tr = cfg.traffic
+    objects, facts, fluents = _static(cfg)
+    visits = [v for i in range(tr.tails) for v in _rotation(cfg, rng, f"T{i + 1:02d}")]
+    visits.sort(key=lambda v: (_start(cfg, v), v.id))
+
+    # stand feasibility, greedily in start order with the planner's own preference and C7
+    model = ApronModel(cfg)
+    ctx = RuleContext(params={"config": cfg})
+    probe = State.build(
+        objects,
+        [("visit_type", v.id, v.ac_type) for v in visits],
+        {**{("sibt", v.id): v.sibt for v in visits}, **{("sobt", v.id): v.sobt for v in visits}},
+    )
+    kept: list[VisitInfo] = []
+    dropped_tails: set[str] = set()
+    dropped: list[str] = []
+    for v in visits:
+        if v.tail in dropped_tails:
+            dropped.append(v.id)
+            continue
+        stand = next(
+            (
+                s
+                for s in model.stand_preference(v.ac_type)
+                if c7_stand(probe, GroundAction("allocate_stand", (v.id, s)), ctx).ok
+            ),
+            None,
+        )
+        if stand is None:
+            dropped_tails.add(v.tail)
+            dropped.append(v.id)
+            continue
+        probe = probe.with_facts(add=[("assigned_stand", v.id, stand)])
+        if v.overnight:
+            v.stand = stand
+        kept.append(v)
+
+    tsat = sequence(
+        [Departure(v.id, v.tobt, v.ctot) for v in kept if v.outbound and v.tobt is not None],
+        per_hour=(
+            cfg.environment.acdm.runway_departures_per_hour_lvp
+            if cfg.environment.weather.lvp
+            else cfg.environment.acdm.runway_departures_per_hour
+        ),
+        taxi_out_s=tr.taxi_out_s,
+    )
+    for n, v in enumerate(kept):
+        objects[v.id] = "visit"
+        facts += [("visit_type", v.id, v.ac_type), ("handled_by", v.id, v.handler), ("pending_turn", v.id)]
+        fluents |= {
+            ("sibt", v.id): v.sibt,
+            ("sobt", v.id): v.sobt,
+            ("start", v.id): _start(cfg, v),
+            ("pax", v.id): v.pax,
+            ("pax_final", v.id): v.pax,
+            ("bags", v.id): v.bags,
+            ("noshow_bags", v.id): 0,
+        }
+        if v.overnight:
+            assert v.stand is not None
+            facts += [
+                ("assigned_stand", v.id, v.stand),
+                ("ac_on_stand", v.id, v.stand),
+                ("on_blocks", v.id),
+                ("engines_off", v.id),
+                ("beacon_off", v.id),
+                ("chocks_in", v.id),
+                ("cones_placed", v.id),
+                ("deboarded", v.id),
+                ("unloaded", v.id),
+            ]
+            facts.remove(("stand_free", v.stand))
+        else:
+            facts.append(("pending_stand", v.id))
+        if v.outbound:
+            assert v.tobt is not None
+            v.tsat = tsat[v.id]
+            crew = f"C{n + 1:02d}"
+            v.crew = crew
+            objects[crew] = "crew"
+            margin = _uniform_int(rng, tr.crew.offblock_margin_s.min, tr.crew.offblock_margin_s.max)
+            fluents |= {
+                ("tobt", v.id): v.tobt,
+                ("tsat", v.id): v.tsat,
+                ("offblock_deadline", v.id): v.tobt + cfg.rules.c10.max_offblock_delay_s,
+                ("max_offblock", crew): max(v.sobt, v.tsat) + margin,
+            }
+            if v.ctot is not None:
+                fluents[("ctot", v.id)] = v.ctot
+            facts += [("has_outbound", v.id), ("pending_crew", v.id), ("pending_tsat", v.id), ("paired", v.id, crew)]
+            if v.international:
+                facts.append(("international", v.id))
+            if rng.random() < tr.crew.cat3b_share:
+                facts.append(("crew_cat3b", crew))
+    return ApronInstance(
+        seed=seed,
+        profile=cfg.profile,
+        objects=objects,
+        facts=facts,
+        fluents=list(fluents.items()),
+        visits=kept,
+        dropped=dropped,
+        start_s=tr.start_s,
+    )

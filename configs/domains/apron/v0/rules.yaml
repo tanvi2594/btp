@@ -1,0 +1,18 @@
+# Parameters of rules C1 to C10. Rule logic is code (domains/apron/rules.py);
+# every threshold is here.
+c1:
+  # fleets whose units may not stand in the fuelling hazard zone while fuel flows
+  unauthorised_fleets: {value: [catering_highlift, apron_bus], todo: "list of equipment barred from the hazard zone; refine with the servicing layout in M7"}
+c3:
+  lmc_limit_pax: {value: 5, todo: "last-minute-change limit in passengers before a new load sheet is required"}
+c7:
+  stand_buffer_s: {value: 600, todo: "minimum gap between one aircraft leaving a stand and the next arriving"}
+c8:
+  top_alert_level: {value: 3, todo: "number of thunderstorm alert levels; the top one suspends outdoor work"}
+c9:
+  tsat_before_s: {value: 300, todo: "start-up may be requested this long before TSAT"}
+  tsat_after_s: {value: 300, todo: "and this long after TSAT"}
+  ctot_before_s: {value: 300, todo: "slot tolerance before CTOT"}
+  ctot_after_s: {value: 600, todo: "slot tolerance after CTOT"}
+c10:
+  max_offblock_delay_s: {value: 3600, todo: "latest off-block after TOBT before the flight counts as failed in the episode"}
