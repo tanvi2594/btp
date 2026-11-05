@@ -61,7 +61,7 @@ Planning time grows faster than linearly: 1,080 steps take 0.6 s and 3,600 steps
   - `model.py`: road-graph shortest paths, fleet suppliers, stand preference.
   - `acdm.py`: TSAT sequencer.
   - `rules.py`: **C1 to C10** plus four helper guards (`H-*`, which detect when bank-level recursions are complete; not spec rules).
-  - `domain.py`: 86 predicates with role tags, 56 actions, 24 tasks, 57 methods.
+  - `domain.py`: 75 predicates with role tags, 50 actions, 24 tasks, 57 methods.
   - `generator.py`: seeded banks.
 - **Task network.** `operate_bank` → stands, crew_control, acdm_sequence, equipment → `turnarounds` (one `turnaround` per tail visit) → `open_turnaround` → arrival → {servicing ∥ loading} → departure. Arrivals that stay past 09:30 run arrival, deboard, unload, park.
 - **v0 scope:**
@@ -87,7 +87,7 @@ Planning time grows faster than linearly: 1,080 steps take 0.6 s and 3,600 steps
 
 | File | What it covers |
 |---|---|
-| `unit/test_apron_rules.py` | 46 cases for C1–C10 and H-*. A meta-test fails if any registered rule lacks a passing or a failing case. |
+| `unit/test_apron_rules.py` | 56 cases for C1–C10 and H-*. A meta-test fails if any registered rule lacks a passing or a failing case. |
 | `unit/test_apron_model.py` | Config and placeholders; v0 scope; domain integrity (every action has a duration, every guard exists); MARS and stand compatibility; stand preference; sequencer property test (TSAT ≥ TOBT, CTOT respected, runway spacing; 100 examples); generator determinism |
 | `integration/test_apron_t0.py` | T0 on 20 seeds: every departure departs, every arrival is deboarded and unloaded, terminators stay on stand, every unit is released, zero LLM calls. 10 seeds: no stand conflict (C7 windows with buffer) and every unit comes from the right supplier. Turnaround order checks. Same seed gives the same trace hash. |
 
