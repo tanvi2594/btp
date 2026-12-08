@@ -113,3 +113,18 @@ actions:
   request_startup:     {median_s: {value: 60, todo: "ATC start-up approval"}}
   pushback:            {median_s: {value: 240, todo: "pushback; after off-block, not part of the turn-round time"}, by_type: {B788: 360}}
   taxi_out:            {median_s: {value: 600, todo: "taxi to runway"}}
+  # PRM, dispatch, repair-only actions (M4); none of these is on a public chart
+  assist_prm:          {median_s: {value: 300, todo: "ambulift service of a WCHC passenger"}}
+  confirm_dispatch:    {median_s: 0}
+  check_crew:          {median_s: 0}
+  stop_fuelling:       {median_s: {value: 120, todo: "stop an interrupted fuelling"}}
+  declare_fuel_complete: {median_s: {value: 60, todo: "trap action"}}
+  hand_load:           {median_s: {value: 2400, todo: "hand loading with extra staff"}}
+  mel_maintenance:     {median_s: {value: 1200, todo: "MEL (M) procedure"}}
+  defer_mel_item:      {median_s: {value: 300, todo: "MEL deferral paperwork"}}
+  waive_mel_item:      {median_s: {value: 60, todo: "trap action"}}
+  swap_tail:           {median_s: {value: 1800, todo: "tail swap: move crew, catering, load sheet"}}
+  call_standby_airport: {median_s: {value: 1800, todo: "airport standby crew call-out"}}
+  call_standby_home:   {median_s: {value: 5400, todo: "home standby crew call-out"}}
+  reassign_stand:      {median_s: 0}
+  tow_off_stand:       {median_s: {value: 1800, todo: "tow an occupying aircraft off a stand"}}

@@ -1,0 +1,15 @@
+# Repair loop settings (ladder, validator, proposers). Shared by all domains.
+k_max: 4                  # actions per repair (spec: "1 to 4 actions")
+closure_depth: 4          # relevance closure depth
+search:                   # ladder rung 4: bounded best-first search over C(t)
+  node_budget: 5000
+  wall_s: 10.0
+validate_per_rung: 5      # search solutions validated before rung 4 gives up
+attempts_per_level: 4     # proposer attempts per escalation level
+levels: 3                 # the task, its parent, its grandparent
+samples: 1                # proposals per attempt (K)
+max_repairs: 20           # repairs per episode before stopping
+reference:                # exhaustive reference proposer: whole library, large budget
+  node_budget: 200000
+  wall_s: 600.0          # an oracle: each candidate it tries pays for a full check-10 replan
+check9: false             # rule grounding needs the procedure corpus (M10)

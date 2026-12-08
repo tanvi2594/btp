@@ -9,7 +9,13 @@ branching small:
 - focus: parameters of the focus types (e.g. ``visit``) range only over the focus
   objects (the visits involved in the gap);
 - symmetry: objects of the symmetric types (e.g. ``unit``) whose facts are identical up
-  to renaming are interchangeable in this state, and only one of them is tried.
+  to renaming are interchangeable in this state, and only one of them is tried;
+- relevance: an action is tried only if one of its effects matches a typed pattern
+  (predicate, sign, argument types) reached by regressing the goal through the
+  candidate schemas. Positioning a belt loader cannot help a fuelling that needs a
+  fueller. If the pruned search finds nothing (or nothing ``accept`` takes), it is
+  repeated without pruning: rule guards are not regressed, so an action that only
+  satisfies a rule (a tail swap for C6) is found there.
 
 Rule guards are checked (non-temporal), so every sequence found passes validator
 check 5, and every solution satisfies the goal (check 6). The caller validates the
@@ -23,10 +29,14 @@ import itertools
 import time
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 from nshtn.core.actions import GroundAction
 from nshtn.core.domain import Domain
 from nshtn.core.state import Atom, Literal, State, is_var
+
+if TYPE_CHECKING:
+    from nshtn.repair.validator import GapContext
 
 Accept = Callable[[list[GroundAction]], bool]  # True stops the search (e.g. an admitted repair)
 
@@ -38,6 +48,7 @@ class SearchConfig:
     wall_s: float = 10.0
     max_solutions: int = 50
     max_free_enum: int = 64  # objects tried for a parameter no precondition binds
+    prune: bool = True  # typed goal-regression pruning, with an unpruned retry
 
 
 @dataclass
@@ -159,6 +170,109 @@ class _Grounder:
             yield {**binding, **dict(zip(free, combo, strict=True))}
 
 
+Pattern = tuple[bool, str, tuple[str | None, ...]]  # (positive, predicate, argument types)
+
+
+def _more_specific(domain: Domain, a: str | None, b: str | None) -> str | bool | None:
+    """The more specific of two compatible types (None = any); False if incompatible."""
+    if a is None:
+        return b
+    if b is None or domain.is_a(a, b):
+        return a
+    if domain.is_a(b, a):
+        return b
+    return False
+
+
+def relevant_patterns(
+    domain: Domain, state: State, goal: Iterable[Literal], schemas: Iterable[str], rules: Iterable[str] = ()
+) -> set[Pattern]:
+    """Typed patterns of literals that matter for the goal, by regression through the
+    schemas' effects (preconditions of an achiever matter, with its parameter types
+    narrowed by unification), and through rule guards: whatever a guard of a direct
+    achiever of the goal (or one of ``rules``, e.g. the gap task's method guards) reads
+    matters too. Guards deeper in the regression are not followed: C1 on start-fuelling
+    reads every unit at the aircraft, which would make any positioning look useful."""
+    names = [n for n in schemas if n in domain.actions]
+    todo: list[Pattern] = [
+        (lit.positive, lit.atom[0], tuple(state.objects.get(x) for x in lit.atom[1:])) for lit in goal
+    ]
+    seen: set[Pattern] = set(todo)
+    direct = set(todo)
+    guarded: set[str] = set()
+
+    def add_reads(rule_ids: Iterable[str]) -> None:
+        for rid in rule_ids:
+            if rid in guarded or rid not in domain.rules:
+                continue
+            guarded.add(rid)
+            for pred in domain.rules[rid].reads:
+                if pred in domain.predicates:
+                    types: tuple[str | None, ...] = domain.predicates[pred].arg_types
+                    for sign in (True, False):
+                        pattern = (sign, pred, types)
+                        if pattern not in seen:
+                            seen.add(pattern)
+                            todo.append(pattern)
+
+    add_reads(rules)
+    while todo:
+        current = todo.pop()
+        positive, pred, types = current
+        for name in names:
+            schema = domain.actions[name]
+            ptype = dict(schema.params)
+            for eff in schema.add if positive else schema.delete:
+                if eff[0] != pred or len(eff) - 1 != len(types):
+                    continue
+                narrowed: dict[str, str | None] = {}
+                ok = True
+                for x, t in zip(eff[1:], types, strict=True):
+                    base = ptype.get(x) if is_var(x) else state.objects.get(x)
+                    m = _more_specific(domain, narrowed.get(x, base) if is_var(x) else base, t)
+                    if m is False:
+                        ok = False
+                        break
+                    if is_var(x):
+                        narrowed[x] = m  # type: ignore[assignment]
+                if not ok:
+                    continue
+                if current in direct:
+                    add_reads(schema.guards)
+                for lit in schema.pre:
+                    arg_types = tuple(
+                        (narrowed.get(x, ptype.get(x)) if is_var(x) else state.objects.get(x)) for x in lit.atom[1:]
+                    )
+                    pattern = (lit.positive, lit.atom[0], arg_types)
+                    if pattern not in seen:
+                        seen.add(pattern)
+                        todo.append(pattern)
+    return seen
+
+
+def _useful(domain: Domain, state: State, ga: GroundAction, patterns: set[Pattern]) -> bool:
+    grounded = domain.ground(ga)
+    for positive, atoms in ((True, grounded.add), (False, grounded.delete)):
+        for atom in atoms:
+            for sign, pred, types in patterns:
+                if (
+                    sign is positive
+                    and pred == atom[0]
+                    and len(types) == len(atom) - 1
+                    and all(
+                        t is None or domain.is_a(state.objects.get(x, ""), t)
+                        for x, t in zip(atom[1:], types, strict=True)
+                    )
+                ):
+                    return True
+    return False
+
+
+def gap_rules(ctx: GapContext) -> frozenset[str]:
+    """The guards of the gap task's methods: what blocks the library there."""
+    return frozenset(g for m in ctx.domain.methods_for(ctx.task.name) for g in m.guards)
+
+
 def search_repairs(
     domain: Domain,
     state: State,
@@ -169,9 +283,44 @@ def search_repairs(
     symmetric_types: Iterable[str] = (),
     cfg: SearchConfig | None = None,
     accept: Accept | None = None,
+    rules: Iterable[str] = (),
 ) -> SearchResult:
+    """``rules``: guards that block the gap (its task's method guards); what they read
+    counts as relevant."""
     cfg = cfg or SearchConfig()
     goal = frozenset(goal)
+    schemas = list(schemas)
+    if cfg.prune:
+        patterns = relevant_patterns(domain, state, goal, schemas, rules)
+        pruned = _search(domain, state, goal, schemas, focus, symmetric_types, cfg, accept, patterns)
+        if pruned.accepted is not None or (pruned.solutions and accept is None):
+            return pruned
+        rest = SearchConfig(
+            max_len=cfg.max_len,
+            node_budget=max(1, cfg.node_budget - pruned.nodes),
+            wall_s=max(0.1, cfg.wall_s - pruned.wall_ms / 1000),
+            max_solutions=cfg.max_solutions,
+            max_free_enum=cfg.max_free_enum,
+            prune=False,
+        )
+        full = _search(domain, state, goal, schemas, focus, symmetric_types, rest, accept, None)
+        full.nodes += pruned.nodes
+        full.wall_ms += pruned.wall_ms
+        return full
+    return _search(domain, state, goal, schemas, focus, symmetric_types, cfg, accept, None)
+
+
+def _search(
+    domain: Domain,
+    state: State,
+    goal: frozenset[Literal],
+    schemas: list[str],
+    focus: Mapping[str, frozenset[str]] | None,
+    symmetric_types: Iterable[str],
+    cfg: SearchConfig,
+    accept: Accept | None,
+    patterns: set[Pattern] | None,
+) -> SearchResult:
     grounder = _Grounder(domain, schemas, focus or {}, frozenset(symmetric_types), cfg)
     result = SearchResult()
     t0 = time.perf_counter()
@@ -201,6 +350,8 @@ def search_repairs(
         if length >= cfg.max_len:
             continue
         for ga in grounder.successors(s):
+            if patterns is not None and not _useful(domain, s, ga, patterns):
+                continue
             nxt = domain.apply(s, ga)
             if nxt.facts in seen:
                 continue

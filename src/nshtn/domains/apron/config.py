@@ -128,6 +128,8 @@ class Airline(FrozenModel):
 
 
 class CrewTraffic(FrozenModel):
+    standby_airport: int
+    standby_home: int
     offblock_margin_s: IntRange
     cat3b_share: float
 
@@ -144,6 +146,8 @@ class Traffic(FrozenModel):
     first_departure_s: IntRange
     away_s: IntRange
     scheduled_turnaround_min: dict[str, Percentiles]  # by wake category: scheduled STD - STA
+    prm_wchc_share: float
+    licensed_engineers: int
     taxi_in_s: int
     taxi_out_s: int
     load_factor: FloatRange
@@ -186,6 +190,10 @@ class C3Params(FrozenModel):
     lmc_limit_pax: int
 
 
+class C6Params(FrozenModel):
+    deferrable_items: list[str]
+
+
 class C7Params(FrozenModel):
     stand_buffer_s: int
 
@@ -208,6 +216,7 @@ class C10Params(FrozenModel):
 class RuleParams(FrozenModel):
     c1: C1Params
     c3: C3Params
+    c6: C6Params
     c7: C7Params
     c8: C8Params
     c9: C9Params

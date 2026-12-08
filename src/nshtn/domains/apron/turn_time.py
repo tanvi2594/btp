@@ -52,6 +52,8 @@ def _visit_state(cfg: ApronConfig, type_id: str, overnight: bool) -> State:
         ("pending_turn", v),
         ("pending_crew", v),
         ("pending_tsat", v),
+        ("hold_door_clear", v),
+        ("prm_ok", v),
     ]
     start = cfg.traffic.start_s
     lf = cfg.traffic.load_factor

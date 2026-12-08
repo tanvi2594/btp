@@ -18,7 +18,9 @@ UNIT_FLEETS = (
     "catering_highlift",
     "apron_bus",
     "passenger_stairs",
+    "ambulift",
 )
+FUELLERS = ("hydrant_dispenser", "bowser")  # fleets that can fuel an aircraft
 # which organisation supplies each fleet to a turnaround; "handler" means the visit's handler
 FLEET_SUPPLIER = {
     "tug": "handler",
@@ -30,6 +32,7 @@ FLEET_SUPPLIER = {
     "catering_highlift": "CAT",
     "apron_bus": "APT",
     "passenger_stairs": "handler",
+    "ambulift": "APT",
 }
 REMOTE_ACCESS_FLEETS = ("passenger_stairs",)  # without stairs only own-airstair types can use remote stands
 

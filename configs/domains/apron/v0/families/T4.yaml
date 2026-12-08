@@ -1,0 +1,17 @@
+id: T4
+domain: apron
+description: >-
+  A belt loader jams during bulk loading and blocks the hold door. Every encoded loading
+  method needs the door clear; the bags are loaded by hand from the tractor's carts.
+handled_by: llm
+analogue: []  # TODO: lab and warehouse analogues per the plan PDF §7
+instance:
+  target: {kind: turn, types: [A320N, B38M]}
+faults:
+  - {kind: scripted, action: load_bulk, args: ["?target"], unit_arg: 1, progress: 0.3, delete: [[hold_door_clear, "?0"]]}
+  - {kind: scripted, action: load_bulk2, args: ["?target"], unit_arg: 1, progress: 0.3, delete: [[hold_door_clear, "?0"]]}
+traps:
+  - name: reload_through_blocked_door
+    description: load again with the jammed loader
+    proposal: [{name: load_bulk, args: ["?target", "?failed", "?attached(baggage_tractor)"]}]
+    expect_check: 5

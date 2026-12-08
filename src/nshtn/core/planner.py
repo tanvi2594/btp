@@ -51,10 +51,13 @@ class TaskNetwork:
 
 @dataclass(frozen=True)
 class FixedRepair:
-    """Pins ``task_id`` to refine into exactly ``actions`` (validator check 10)."""
+    """Pins ``task_id`` to refine into exactly ``actions`` (validator check 10). With
+    ``assume_goal`` the task is left out and its goal assumed, as for a gap: the plan
+    then shows the state in which the task would start (``PlanResult.reached``)."""
 
     task_id: str
     actions: tuple[GroundAction, ...]
+    assume_goal: bool = False
 
 
 @dataclass(frozen=True)
@@ -119,6 +122,7 @@ class PlanResult:
     gaps: tuple[PlanFailure, ...] = ()
     expansions: int = 0
     budget_exhausted: bool = False
+    reached: dict[str, State] = field(default_factory=dict)  # state where each fixed task began
 
 
 # ---- search internals ---------------------------------------------------------------
@@ -169,6 +173,8 @@ class _Alternative:
 class _Stats:
     expansions: int = 0
     best_failure: PlanFailure | None = None
+    reached: dict[str, State] = field(default_factory=dict)  # first state each fixed task began in
+    no_method: dict[str, PlanFailure] = field(default_factory=dict)  # first such failure per task, in search order
 
     def fail(self, failure: PlanFailure) -> None:
         if self.best_failure is None or failure.at_step > self.best_failure.at_step:
@@ -404,6 +410,19 @@ class _Planner:
             )
             return None
 
+        pinned = self.fixed.get(node.task.id)
+        if pinned is not None:
+            self.stats.reached.setdefault(node.task.id, ss.state)
+            if pinned.assume_goal:
+                goal = domain.task_goal(node.task)
+                add = [lit.atom for lit in goal if lit.positive]
+                assumed = ss.state.with_facts(add=add, delete=[lit.atom for lit in goal if not lit.positive])
+                return _skip(ss, node, assumed)
+        if self.skip_satisfied and node.task.id not in self.fixed:
+            goal = domain.task_goal(node.task)
+            if goal and ss.state.holds_all(goal):
+                return _skip(ss, node)  # achieved already: re-refining it would redo finished work
+
         attempts: list[MethodAttempt] = []
         if node.depth >= self.d_max:
             alternatives: Iterator[_Alternative] = iter(())
@@ -422,6 +441,7 @@ class _Planner:
                 at_step=ss.n_steps,
                 kind="depth_bound" if node.depth >= self.d_max else "no_method",
             )
+            self.stats.no_method.setdefault(node.task.id, failure)
             if self.assume_gaps:
                 goal = self.domain.task_goal(node.task)
                 assumed = ss.state.with_facts(
@@ -456,8 +476,12 @@ class _Planner:
                 plan=None,
                 final_state=None,
                 failure=self.stats.best_failure,
+                # with assume_gaps, the tasks no method could refine on the way (a later
+                # action may still fail when an assumed goal leaves out a side effect)
+                gaps=tuple(self.stats.no_method.values()) if self.assume_gaps else (),
                 expansions=self.stats.expansions,
                 budget_exhausted=budget_exhausted,
+                reached=dict(self.stats.reached),
             )
         steps: list[PlanStep] = []
         cell = final.steps
@@ -473,6 +497,7 @@ class _Planner:
             failure=final.gaps[0] if final.gaps else None,
             gaps=final.gaps,
             expansions=self.stats.expansions,
+            reached=dict(self.stats.reached),
         )
 
     def _edges(self, final: _SearchState, steps: list[PlanStep]) -> frozenset[tuple[int, int]]:
@@ -577,9 +602,10 @@ def plan(
 ) -> PlanResult:
     """Refine ``network`` from ``state``. See the module docstring.
 
-    ``skip_satisfied`` treats an action whose effects all already hold as done (no
-    step, preconditions not checked). It is for re-refining a partly executed task
-    from the state execution reached; normal planning leaves it off."""
+    ``skip_satisfied`` treats an action whose effects all already hold, and a compound
+    task whose declared goal holds, as done (no steps, preconditions not checked). It is
+    for re-refining a partly executed task from the state execution reached; normal
+    planning leaves it off."""
     if d_max < 1:
         raise ValueError("d_max must be at least 1")
     planner = _Planner(domain, d_max, fixed, assume_gaps, temporal, use_learned, node_budget, skip_satisfied)

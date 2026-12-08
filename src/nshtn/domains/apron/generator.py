@@ -32,7 +32,7 @@ if TYPE_CHECKING:
 
 BANK = "BANK"
 Z90 = 1.2815515655446004  # standard normal 90th percentile
-MEL_ITEMS = ("autoland", "apu")
+MEL_ITEMS = ("autoland", "apu", "pack")
 UNIT_PREFIX = {
     "tug": "TUG",
     "belt_loader": "BLD",
@@ -43,6 +43,7 @@ UNIT_PREFIX = {
     "catering_highlift": "CAT",
     "apron_bus": "BUS",
     "passenger_stairs": "STR",
+    "ambulift": "AMB",
 }
 
 
@@ -117,6 +118,8 @@ def _static(cfg: ApronConfig) -> tuple[dict[str, str], list[Atom], dict[FluentKe
         objects[s.id] = "stand"
         facts.append(("stand_free", s.id))
         for flag, fact in (
+            (s.bridge != "none", "bridge_ok"),
+            (s.gpu, "gpu_ok"),
             (s.bridge != "none", "stand_bridge"),
             (s.hydrant, "stand_hydrant"),
             (s.gpu, "stand_gpu"),
@@ -139,6 +142,11 @@ def _static(cfg: ApronConfig) -> tuple[dict[str, str], list[Atom], dict[FluentKe
                 facts.append((fact, t.id))
     for item in MEL_ITEMS:
         objects[item] = "mel_item"
+        if item in cfg.rules.c6.deferrable_items:
+            facts.append(("mel_deferrable", item))
+    for i in range(cfg.traffic.licensed_engineers):
+        objects[f"ENG{i + 1}"] = "engineer"
+        facts.append(("licensed", f"ENG{i + 1}"))
     for fleet in cfg.fleets.fleets:
         if fleet.id not in UNIT_FLEETS:
             raise ValueError(f"fleet {fleet.id} has no unit type in this profile")
@@ -245,6 +253,7 @@ def _start(cfg: ApronConfig, v: VisitInfo) -> int:
 
 def generate(cfg: ApronConfig, seed: int) -> ApronInstance:
     rng = Streams(seed).get("generator")
+    prm_rng = Streams(seed).get("prm")
     tr = cfg.traffic
     objects, facts, fluents = _static(cfg)
     from nshtn.domains.apron.turn_time import ground_times  # imports the domain; lazy to avoid a cycle
@@ -297,6 +306,12 @@ def generate(cfg: ApronConfig, seed: int) -> ApronInstance:
     for n, v in enumerate(kept):
         objects[v.id] = "visit"
         facts += [("visit_type", v.id, v.ac_type), ("handled_by", v.id, v.handler), ("pending_turn", v.id)]
+        facts.append(("hold_door_clear", v.id))
+        # a separate stream, so PRM draws do not shift the rest of the instance
+        if prm_rng.random() < tr.prm_wchc_share:
+            facts.append(("prm_wchc", v.id))
+        else:
+            facts.append(("prm_ok", v.id))
         fluents |= {
             ("sibt", v.id): v.sibt,
             ("sobt", v.id): v.sobt,
@@ -342,6 +357,12 @@ def generate(cfg: ApronConfig, seed: int) -> ApronInstance:
                 facts.append(("international", v.id))
             if rng.random() < tr.crew.cat3b_share:
                 facts.append(("crew_cat3b", crew))
+    for kind, count in (("standby_airport", tr.crew.standby_airport), ("standby_home", tr.crew.standby_home)):
+        for i in range(count):
+            crew = f"S{kind[8].upper()}{i + 1}"  # SA1.., SH1..
+            objects[crew] = "crew"
+            facts += [(kind, crew), ("crew_cat3b", crew)]
+            fluents[("max_offblock", crew)] = tr.end_s + 6 * 3600
     return ApronInstance(
         seed=seed,
         profile=cfg.profile,

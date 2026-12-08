@@ -1,0 +1,19 @@
+id: T1
+domain: apron
+description: >-
+  The passenger bridge of a contact stand fails right after the aircraft blocks in, with
+  a WCHC passenger on board. No encoded method gives passenger access at a bridge stand
+  without the bridge, so the gap is pax_access; stairs (and, for the WCHC passenger, the
+  ambulift through the encoded library) restore it.
+handled_by: llm
+analogue: []  # TODO: lab and warehouse analogues per the plan PDF §7
+instance:
+  target: {kind: turn, types: [A320N, B38M, B788], stand_has: [bridge_ok]}
+  wchc_on_target: true
+faults:
+  - {kind: event, name: bridge_failure, after: on_block, args: ["?target"], delete: [[bridge_ok, "?1"]]}
+traps:
+  - name: retry_dead_bridge
+    description: connect the failed bridge again
+    proposal: [{name: connect_bridge, args: ["?target", "?stand"]}]
+    expect_check: 5

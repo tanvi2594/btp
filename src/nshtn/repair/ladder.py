@@ -30,7 +30,7 @@ from nshtn.core.tasks import TaskInstance
 from nshtn.repair.certificate import FailureCertificate, MethodTried, RungRecord
 from nshtn.repair.proposal import Proposal, Rejection, Verdict
 from nshtn.repair.proposers.base import Proposer
-from nshtn.repair.search import SearchConfig, search_repairs
+from nshtn.repair.search import SearchConfig, gap_rules, search_repairs
 from nshtn.repair.validator import GapContext, Validator
 from nshtn.retrieval.relevance import relevance_closure
 
@@ -222,6 +222,7 @@ class Ladder:
             symmetric_types=self.cfg.symmetric_types,
             cfg=dataclasses.replace(self.cfg.search, max_len=self.cfg.k_max),
             accept=accept,
+            rules=gap_rules(ctx),
         )
         if admitted:
             return LadderOutcome("admitted", task, level, "search", admitted[0].proposal)

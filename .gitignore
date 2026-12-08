@@ -9,3 +9,7 @@ dist/
 build/
 *.egg-info/
 runs/
+
+# secrets: never commit
+.env
+*.env

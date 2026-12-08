@@ -27,6 +27,7 @@ OBJECTS = {
     "BLD": "belt_loader",
     "DEP_H1": "depot",
     "A1": "stand",
+    "A2": "stand",
     "B2": "stand",
     "B3L": "stand",
     "B3R": "stand",
@@ -125,6 +126,10 @@ CASES: dict[str, list[tuple[State, GA | None, dict[str, Any], bool]]] = {
         (st(("mel_open", "V1", "apu"), ("mel_deferred", "V1", "apu")), GA("request_startup", ("V1", "C1")), {}, False),
     ],
     "C7": [
+        # block-in: the stand (and its MARS neighbours) must be physically clear
+        (st(A320, ("ac_on_stand", "V2", "A2")), GA("on_block", ("V1", "A1")), {}, True),
+        (st(A320, ("ac_on_stand", "V2", "A1")), GA("on_block", ("V1", "A1")), {}, False),
+        (st(A320, ("ac_on_stand", "V2", "B3W")), GA("on_block", ("V1", "B3L")), {}, False),
         (st(A320, sibt__V1=22000, sobt__V1=26000), GA("allocate_stand", ("V1", "A1")), {}, True),
         (st(B788, sibt__V1=22000, sobt__V1=26000), GA("allocate_stand", ("V1", "A1")), {}, False),  # code
         (
@@ -217,6 +222,10 @@ CASES: dict[str, list[tuple[State, GA | None, dict[str, Any], bool]]] = {
     "H-crews": [(st(("pending_crew", "V1")), None, {}, False), (st(), None, {}, True)],
     "H-tsats": [(st(("pending_tsat", "V1")), None, {}, False), (st(), None, {}, True)],
     "H-turns": [(st(("pending_turn", "V1")), None, {}, False), (st(), None, {}, True)],
+    "H-clear": [
+        (st(("unit_attached", "TUGW", "V1"), ("unit_attached", "BLD", "V2")), GA("clear_stand", ("V1",)), {}, True),
+        (st(("unit_attached", "TUGW", "V1"), ("unit_attached", "BLD", "V1")), GA("clear_stand", ("V1",)), {}, False),
+    ],
 }
 
 
@@ -241,4 +250,5 @@ def test_rules_C1_to_C10_are_registered_with_their_checks() -> None:
     spec = [r for r in RULES.ids() if r.startswith("C")]
     assert spec == [f"C{i}" for i in range(1, 11)]
     assert {r.id for r in RULES.shield_rules()} == {"C1", "C2", "C7", "C8"}  # C11, C13, C14, C17 come in M7
-    assert {r.id for r in RULES if r.temporal} == {"C9", "C10"}
+    # C8 depends on the alert in force when the step runs: the schedule enforces it (M4)
+    assert {r.id for r in RULES if r.temporal} == {"C8", "C9", "C10"}

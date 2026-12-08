@@ -63,7 +63,7 @@ def test_late_inbound_is_rescheduled_not_repaired() -> None:
     assert ep.result.llm_calls == 0
 
 
-def test_scripted_unit_failure_stops_the_episode() -> None:
+def test_scripted_unit_failure_pauses_at_the_right_moment() -> None:
     family = FamilySpec(
         id="X-fuel",
         domain="apron",
@@ -75,14 +75,18 @@ def test_scripted_unit_failure_stops_the_episode() -> None:
     )
     ep = episode(3, family=family)
     res = ep.result
-    assert res.status == "stopped" and "failed during finish_fuelling" in res.reason
+    stop = next(e for e in ep.trace.events if e.kind == "stop")
+    assert stop.data["stop_kind"] == "unit_failed" and "failed during finish_fuelling" in stop.data["reason"]
     failure = next(e for e in ep.trace.events if e.kind == "unit_failed")
     unit = failure.data["unit"]
     assert ("unit_ok", unit) not in res.truth.facts and ("unit_ok", unit) not in res.belief.facts
-    step = res.failed_step
-    assert step is not None and step not in res.finished
-    started = res.started[step]
-    assert started < failure.t < started + 2 * CFG.durations.actions["finish_fuelling"].median_s
+    began = failure.data["started"]
+    assert began < failure.t < began + 2 * CFG.durations.actions["finish_fuelling"].median_s
+    # the monitor sends it to the fuel task (not to catering, which fuel in flow also blocks)
+    repair = next(e for e in ep.trace.events if e.kind == "repair")
+    assert repair.data["outcome"] in ("method_gap", "encoded_alternative")
+    assert repair.data.get("gap_task", "fuel(").startswith("fuel(")
+    assert res.llm_calls == 0
 
 
 def test_hidden_values_are_revealed_by_their_events() -> None:

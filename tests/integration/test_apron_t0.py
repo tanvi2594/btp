@@ -82,6 +82,7 @@ def test_t0_stand_plan_has_no_conflicts_and_units_are_the_suppliers(seed: int) -
                 "bowser": "FUEL",
                 "catering_highlift": "CAT",
                 "apron_bus": "APT",
+                "ambulift": "APT",
             }.get(fleet, handler[visit])
             assert owner[unit] == expected, (unit, visit)
 

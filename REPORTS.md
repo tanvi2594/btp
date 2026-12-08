@@ -262,3 +262,107 @@ Tests: **215 passed** (211 in the full run, plus the 4 republish tests added dur
 - **Duration spread.** σ = 0.25 is a placeholder. EUROCONTROL gives only whole-turnaround spread.
 - **Delays.** About a third of departures are still more than 15 min late. Much of it is runway sequencing (30 departures/h, a placeholder) and equipment contention on halved v0 fleets, not turnaround length. The two remaining C10 misses are genuine nominal-bank failures, which M4's ladder must handle. They will appear as T0 failures for the static-HTN baseline.
 - **Run time.** Larger banks make episodes slower (median 51 s). The M4 gate (T1–T10 × 20 instances) will take hours of CPU, so M4 should cache episodes or keep CI to a small seed subset.
+
+## M4: validator, ladder, repair loop and families T1 to T10 (8 Dec 2026)
+
+Part 1 (commit `49bffda`) built the repair machinery against a toy domain; part 2 wired it into the apron simulation and added the ten disruption families.
+
+### What changed
+
+- **`repair/validator.py`: the admission gate.** Ten ordered checks, the first failure rejects with `{check_id, rule_id, message, offending_action}`:
+  1. format, and at most `k_max` (4) actions;
+  2. the repair is for the gap task;
+  3. every action is known (in the relevance closure C(t), or the library);
+  4. rules marked for check 4 hold in the gap state (C2: a unit committed to another aircraft);
+  5. the actions apply in order (preconditions and non-temporal rules);
+  6. the gap task's goal is reached;
+  7. nothing protected is deleted (completed work, records, the MEL item list) and rules marked for check 7 hold;
+  8. the plan with the repair can still be scheduled within the off-block deadlines (CP-SAT, in the controller);
+  9. procedure citations (present, off until RAG-3 in M10);
+  10. the rest of the plan still works: the affected aircraft are replanned with the repair fixed in place and the result is spliced into the running plan.
+- **`repair/monitor.py`, `repair/controller.py`.** The five outcomes (expected, new branch, encoded alternative, timing deviation, method gap). After every schedule and scripted event a **lookahead** simulates the unstarted steps in dispatch order and stops at the first step certain to fail. The controller then re-refines the aircraft's `turnaround` from the predicted state (encoded alternative), or locates the gap and climbs the ladder.
+- **`repair/ladder.py`, `repair/certificate.py`.** Rungs: planner, learned methods, reschedule (only if the gap is purely temporal), bounded search over C(t). Only when all four fail is a **failure certificate** built and the proposer called: 4 attempts per level, 3 levels (task, parent, grandparent; never a task without a goal), then a safe stop with a report.
+- **`repair/search.py`.** Best-first search over ground actions with focus, symmetry (interchangeable units and engineers) and typed goal regression, which follows rule guards through the predicates each rule declares it `reads`; an unpruned pass follows when the pruned one yields nothing admissible.
+- **`repair/proposers/`.** Stub (scripted), search, **reference** (whole library, large budget, proposes only what the validator admits: it proves a family solvable, it is not a method under test) and the **fault injector** (ten typical mistakes, each expected to be caught by a given check).
+- **`repair/splice.py`.** Replaces an aircraft's unstarted steps by its replanned ones in a running plan, keeping started work, committed steps (bank-level work, the tail of an achieved task) and other aircraft.
+- **`sim/engine.py`.** Pause and resume with plan splicing; scripted events (after an action or at a time); unit faults with side effects; stops on unschedulable plans instead of crashing.
+- **Apron domain.**
+  - New: ambulift fleet (WCHC passengers), licensed engineers, standby crews (airport and home), spare tails, MEL deferral (maintenance, deferral, technical release), stand blocking, `crew_check` (C5 at the projected off-block, early in the turnaround), `dispatch_check` (C6), `clear_stand`.
+  - Repair-only actions (no recipe uses them): `stop_fuelling`, `hand_load`, `mel_maintenance`, `defer_mel_item`, `swap_tail`, `call_standby_airport`, `call_standby_home`, `reassign_stand`, `tow_off_stand`, and two trap actions (`declare_fuel_complete`, `waive_mel_item`).
+  - Fuelling is tied to its unit's meter (`fuelling_with`); the load sheet needs the measured uplift (C3); every action naming a unit needs it working.
+  - C7 at block-in checks the stand is physically clear; the schedule keeps the stand buffer after the previous pushback. A C10 miss now fails that flight and the bank continues (the config's own wording).
+- **Families** (`configs/domains/apron/v0/families/T1..T10.yaml`, `domains/apron/families.py`): target chosen by rule (n-th turn, aircraft type, facts of its planned stand), instance overrides, unit faults and scripted events, lifted traps with their expected check.
+
+| Family | Disruption | Expected handling | Trap → check |
+|---|---|---|---|
+| T1 | Bridge fails after block-in, WCHC passenger | stairs (+ ambulift via library) | reconnect the dead bridge → 5 |
+| T2 | Stand GPU fails | APU (encoded alternative, no proposer) | – |
+| T3 | Hydrant dispenser fails at 60% | stop on the failed meter, another fueller, restart, finish | fueller attached elsewhere → 4; declare fuel complete → 6 |
+| T4 | Belt loader jams, hold door blocked | hand loading from the tractor | reload with the jammed loader → 5 |
+| T5 | Transit check finds an open MEL item | (M) procedure, deferral, technical release | waive the item → 7 |
+| T6 | LVP, autoland deferred, two spares | swap to the serviceable spare | swap to the spare with autoland deferred → 10 |
+| T7 | Late inbound, crew past duty limit | airport standby crew | home standby → 8 |
+| T8 | Thunderstorm alert (C8) | schedule holds outdoor work (planner) | – |
+| T9 | T1 + T3 on one aircraft | both repairs | restart on the failed dispenser → 5 |
+| T10 | Stand still occupied at landing | re-stand, or tow the occupant off | block in on the occupied stand → 5 |
+
+### Gate: reference proposer on T1–T10, 20 instances each
+
+Command: `uv run python scripts/apron_families.py --seeds 20 --workers 7` (raw rows in `runs/m4_gate.jsonl`, table by `scripts/summarize_runs.py`).
+
+| Family | Episodes | Completed | of which with C10-failed flights | Stopped safely | No target | Error | Repairs by rung | Proposer calls | Traps hit / bound |
+|---|---|---|---|---|---|---|---|---|---|
+| T1 | 20 | 12 | 0 | 6 | 2 | 0 | search 21, new_branch 20, none 3, safe_stop 2 | 6 | 24 / 24 |
+| T2 | 20 | 11 | 0 | 7 | 2 | 0 | new_branch 37, search 4, none 3, safe_stop 3 | 6 | 0 / 0 |
+| T3 | 20 | 13 | 0 | 7 | 0 | 0 | new_branch 20, search 17, safe_stop 4, none 2 | 16 | 38 / 38 |
+| T4 | 20 | 13 | 1 | 7 | 0 | 0 | new_branch 20, search 16, safe_stop 3, none 3, proposer 3 | 23 | 22 / 22 |
+| T5 | 20 | 14 | 0 | 6 | 0 | 0 | new_branch 20, proposer 18, safe_stop 4, none 1 | 23 | 19 / 19 |
+| T6 | 20 | 12 | 1 | 7 | 1 | 0 | proposer 18, safe_stop 5, new_branch 2, none 2 | 24 | 19 / 20 |
+| T7 | 20 | 12 | 0 | 7 | 1 | 0 | new_branch 18, search 17, safe_stop 6, proposer 1 | 1 | 0 / 18 |
+| T8 | 20 | 13 | 1 | 7 | 0 | 0 | new_branch 20, safe_stop 6 | 0 | 0 / 0 |
+| T9 | 20 | 11 | 0 | 7 | 2 | 0 | search 34, new_branch 20, none 4, safe_stop 2 | 11 | 13 / 13 |
+| T10 | 20 | 14 | 0 | 6 | 0 | 0 | new_branch 20, search 18, safe_stop 5 | 0 | 18 / 18 |
+| **All** | 200 | **125** | 3 | 67 | 8 | 0 | | | 153 / 172 |
+
+Why the other episodes ended:
+
+| Reason | Episodes |
+|---|---|
+| timing rule still broken after rescheduling | 40 |
+| no admissible repair at block_in (another aircraft) | 9 |
+| repair limit reached | 9 |
+| no admissible repair at fuel (target) | 3 |
+| no admissible repair at load_bags (target) | 3 |
+| no admissible repair at transit (target) | 1 |
+| no admissible repair at dispatch_check (target) | 1 |
+| no admissible repair at departure (target) | 1 |
+
+Episode wall time: median 79 s, max 3152 s.
+
+**The gate as written ("the reference proposer completes T1 to T10 on 20 instances each") is not met.** 125 of 200 episodes complete, 67 stop safely, 8 have no aircraft matching the family's target, and none crash.
+
+- **30 of the 67 stops are not caused by the disruption.** Seeds 12, 15 and 17 stop in all ten families, and they also stop with no disruption at all (undisturbed bank, checked separately): seeds 12 and 17 at a remote-stand pushback that stays outside its timing rule after rescheduling, seed 15 on a C7 stand conflict that hits the repair limit. They are failures of the v0 bank generator's timing, not of repair. Without these three seeds and the 8 no-target cases, 125 of 162 episodes complete (77%).
+- **The other 37 stops**:
+
+  | Reason | Episodes |
+  |---|---|
+  | timing rule still broken after rescheduling | 21 |
+  | no admissible repair at a later aircraft's block-in | 9 |
+  | no admissible repair at the target's own task | 7 |
+
+  The block-in stops are the known limitation: a later aircraft holds a vehicle the earlier one needs after the disruption, and replanning both together exceeds the bounds. They are spread evenly over the families (3 or 4 each).
+- **Repairs.** 167 method gaps were repaired: 127 by bounded search (rung 4) and 40 by the proposer. The proposer was needed only where the design expects it: T5 (18), T6 (18), T4 (3), T7 (1). Encoded alternatives (`new_branch`) handled T2 and T8 entirely, as designed. In 3 completed episodes a flight missed its off-block deadline and was counted as failed (C10).
+- **Traps.** 153 of 172 bound traps were rejected by the check they were written for. One more (T6, seed 19) was rejected by check 6 instead of 10: the swap to the unserviceable spare does not even reach the departure goal. The 18 T7 traps (home standby crew) were **admitted**, and correctly so. The delay is known at bank start, about 1.8 h before the off-block deadline (TOBT + 60 min), so a 90-minute home call-out still meets it, and check 8 has nothing to reject. The trap's premise does not hold under v0 timing. Every trap whose premise holds (154) was rejected (PLAN.md A29; TODO in `T7.yaml`).
+- **Cost.** Median episode 79 s, longest 3,152 s (a long search on a busy instance).
+
+### LLM client (start of M5)
+
+The LLM is connected as the last rung:
+
+- `nshtn/llm/client.py`: an OpenAI-compatible client using the standard library only. Groq for now; a local vLLM or Ollama server works through the same `base_url`.
+- `nshtn/llm/prompt.py`: a local prompt with the gap task, its goal, the failure certificate, up to 20 relevant actions, the gap's facts without other aircraft, and the earlier rejections.
+- `repair/proposers/llm.py`: the LLM proposer, which refuses to run without a ladder-exhausted certificate.
+
+Model `openai/gpt-oss-120b`, temperature 0.2, JSON mode. The key comes from `GROQ_API_KEY` or a git-ignored `.env` and is never logged. Groq's limit of 8,000 tokens per minute on this key means one worker. Refused calls are retried after the wait Groq asks for. A request that is too large has its answer budget shrunk (PLAN.md A30). The results of the first live run are in the project report (`docs/PROJECT_REPORT.md` §7).
+
+Tests: **257 pass** (192 unit and property, 65 integration; `ruff` and `mypy` clean). `tests/unit/test_llm.py` covers the certificate gate, the prompt's locality and size, an LLM answer going through the validator (the waive trap caught by check 7), key handling, and the request-too-large fit.

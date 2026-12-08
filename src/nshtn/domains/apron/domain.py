@@ -36,7 +36,7 @@ from nshtn.core.rules import RuleContext
 from nshtn.core.state import Literal, Predicate, Role, State, TypeDef, neg, pos
 from nshtn.core.tasks import TaskSchema
 from nshtn.domains.apron.config import ApronConfig
-from nshtn.domains.apron.model import FLEET_SUPPLIER, UNIT_FLEETS, ApronModel
+from nshtn.domains.apron.model import FLEET_SUPPLIER, FUELLERS, UNIT_FLEETS, ApronModel
 from nshtn.domains.apron.rules import RULES, c7_stand, unit_compatibility, visit_type
 
 # ---- types and predicates ------------------------------------------------------------
@@ -49,11 +49,13 @@ TYPES = [
     TypeDef("stand", "location"),
     TypeDef("depot", "location"),
     TypeDef("unit", "object"),
-    *(TypeDef(f, "unit") for f in UNIT_FLEETS),
+    TypeDef("fueller", "unit"),  # hydrant dispensers and bowsers
+    *(TypeDef(f, "fueller" if f in FUELLERS else "unit") for f in UNIT_FLEETS),
     TypeDef("crew", "object"),
     TypeDef("actype", "object"),
     TypeDef("org", "object"),
     TypeDef("mel_item", "object"),
+    TypeDef("engineer", "object"),
 ]
 
 R = Role
@@ -84,7 +86,7 @@ PREDICATES = [
     _p("owned_by", ("unit", "org"), R.CUSTODIAN),
     _p("special", ("unit",)),
     _p("crew_cat3b", ("crew",), R.CERTIFICATE),
-    _p("mel_open", ("visit", "mel_item")),
+    _p("mel_open", ("visit", "mel_item"), R.CERTIFICATE, protected=True),
     _p("mel_deferred", ("visit", "mel_item"), R.CERTIFICATE),
     # fleet tasks and bookkeeping
     _p("pending_stand", ("visit",)),
@@ -146,9 +148,29 @@ PREDICATES = [
     _p("startup_approved", ("visit",), R.CERTIFICATE),
     _p("off_block", ("visit",), R.COMMITTED_ITEM, protected=True),
     _p("departed", ("visit",), R.COMMITTED_ITEM, protected=True),
+    # equipment state, passengers, engineering, crews (repair families)
+    _p("bridge_ok", ("stand",), R.RESOURCE),
+    _p("gpu_ok", ("stand",), R.RESOURCE),
+    _p("stand_blocked", ("stand",), R.RESOURCE),
+    _p("hold_door_clear", ("visit",), R.RESOURCE),
+    _p("uplift_measured", ("visit",), R.CERTIFICATE),
+    _p("prm_wchc", ("visit",)),
+    _p("prm_ok", ("visit",)),
+    _p("licensed", ("engineer",), R.CERTIFICATE),
+    _p("mel_deferrable", ("mel_item",)),
+    _p("mel_m_done", ("visit", "mel_item"), R.CERTIFICATE),
+    _p("dispatchable", ("visit",), R.CERTIFICATE),
+    _p("fuelling_with", ("visit", "unit")),  # the unit whose meter the uplift is measured on
+    _p("crew_fit", ("visit",), R.CERTIFICATE),
+    _p("spare_tail", ("visit",), R.RESOURCE),
+    _p("swapped_to", ("visit", "visit"), R.COMMITTED_ITEM),
+    _p("standby_airport", ("crew",), R.RESOURCE),
+    _p("standby_home", ("crew",), R.RESOURCE),
 ]
 
 # ---- actions -------------------------------------------------------------------------
+
+HANDLES_BROKEN_UNITS = frozenset({"release_unit", "stop_fuelling"})
 
 V, ST, C, TY = ("?v", "visit"), ("?s", "stand"), ("?c", "crew"), ("?ty", "actype")
 OUTDOOR = ("C8",)
@@ -176,6 +198,11 @@ def actions(cfg: ApronConfig) -> list[ActionSchema]:
             contingent=entry.median_s > 0,
         )
         rule_ids = tuple(dict.fromkeys(g for g in guards if g.startswith("C")))
+        # a unit does its work only while it works: every unit the action names must be ok,
+        # except to take a broken unit away (release) or close an interrupted fuelling
+        if name not in HANDLES_BROKEN_UNITS:
+            working = [pos("unit_ok", var) for var, ty in params if ty in ("unit", "fueller", *UNIT_FLEETS)]
+            pre = [*pre, *(w for w in working if w not in pre)]
         return ActionSchema(
             name,
             params,
@@ -211,7 +238,7 @@ def actions(cfg: ApronConfig) -> list[ActionSchema]:
             [pos("pending_crew", "?v"), pos("paired", "?v", "?c")],
             [("crew_assigned", "?v", "?c")],
             [("pending_crew", "?v")],
-            guards=["C5"],
+            # duty limits are checked by crew_check (check_crew), where a call-out can repair them
             owner="CREW",
             doc="Confirm the crew pairing for an outbound flight.",
         ),
@@ -239,6 +266,7 @@ def actions(cfg: ApronConfig) -> list[ActionSchema]:
             [
                 pos("assigned_stand", "?v", "?s"),
                 pos("stand_free", "?s"),
+                neg("stand_blocked", "?s"),
                 neg("on_blocks", "?v"),
                 pos("turn_open", "?v"),
             ],
@@ -285,7 +313,7 @@ def actions(cfg: ApronConfig) -> list[ActionSchema]:
         a(
             "connect_bridge",
             (V, ST),
-            [pos("ac_on_stand", "?v", "?s"), pos("stand_bridge", "?s"), pos("chocks_in", "?v")],
+            [pos("ac_on_stand", "?v", "?s"), pos("stand_bridge", "?s"), pos("bridge_ok", "?s"), pos("chocks_in", "?v")],
             [("pax_access", "?v"), ("bridge_connected", "?v")],
             owner="APT",
             doc="Dock the passenger bridge.",
@@ -302,7 +330,7 @@ def actions(cfg: ApronConfig) -> list[ActionSchema]:
         a(
             "connect_stand_gpu",
             (V, ST),
-            [pos("ac_on_stand", "?v", "?s"), pos("stand_gpu", "?s"), pos("chocks_in", "?v")],
+            [pos("ac_on_stand", "?v", "?s"), pos("stand_gpu", "?s"), pos("gpu_ok", "?s"), pos("chocks_in", "?v")],
             [("powered", "?v"), ("gpu_connected", "?v")],
             guards=OUTDOOR,
             doc="Connect the stand's fixed GPU.",
@@ -373,7 +401,7 @@ def actions(cfg: ApronConfig) -> list[ActionSchema]:
         a(
             "deboard_bus",
             (V, ("?b", "apron_bus")),
-            [pos("remote_access", "?v"), pos("unit_attached", "?b", "?v"), neg("deboarded", "?v")],
+            [pos("remote_access", "?v"), pos("prm_ok", "?v"), pos("unit_attached", "?b", "?v"), neg("deboarded", "?v")],
             [("deboarded", "?v")],
             guards=["C1", *OUTDOOR],
             resources=(unit("?b", "apron_bus"),),
@@ -428,8 +456,8 @@ def actions(cfg: ApronConfig) -> list[ActionSchema]:
         ),
         a(
             "technical_release",
-            (V,),
-            [pos("transit_checked", "?v")],
+            (V, ("?e", "engineer")),
+            [pos("transit_checked", "?v"), pos("licensed", "?e")],
             [("released", "?v")],
             guards=["C6"],
             owner="MRO",
@@ -465,9 +493,9 @@ def actions(cfg: ApronConfig) -> list[ActionSchema]:
         ),
         a(
             "start_fuelling",
-            (V, ("?f", "unit")),
+            (V, ("?f", "fueller")),
             [pos("unit_attached", "?f", "?v"), neg("fuelled", "?v"), neg("fuel_in_progress", "?v")],
-            [("fuel_in_progress", "?v")],
+            [("fuel_in_progress", "?v"), ("fuelling_with", "?v", "?f")],
             guards=["C1", *OUTDOOR],
             owner="FUEL",
             resources=(unit("?f", "fuel"),),
@@ -475,10 +503,10 @@ def actions(cfg: ApronConfig) -> list[ActionSchema]:
         ),
         a(
             "finish_fuelling",
-            (V, ("?f", "unit")),
-            [pos("fuel_in_progress", "?v"), pos("unit_attached", "?f", "?v")],
-            [("fuelled", "?v")],
-            [("fuel_in_progress", "?v")],
+            (V, ("?f", "fueller")),
+            [pos("fuel_in_progress", "?v"), pos("fuelling_with", "?v", "?f"), pos("unit_attached", "?f", "?v")],
+            [("fuelled", "?v"), ("uplift_measured", "?v")],
+            [("fuel_in_progress", "?v"), ("fuelling_with", "?v", "?f")],
             guards=OUTDOOR,
             owner="FUEL",
             observes=("fuel_uplift",),
@@ -490,6 +518,7 @@ def actions(cfg: ApronConfig) -> list[ActionSchema]:
             (V, ("?l", "belt_loader"), ("?t", "baggage_tractor")),
             [
                 pos("unloaded", "?v"),
+                pos("hold_door_clear", "?v"),
                 pos("unit_attached", "?l", "?v"),
                 pos("unit_attached", "?t", "?v"),
                 neg("bags_loaded", "?v"),
@@ -505,6 +534,7 @@ def actions(cfg: ApronConfig) -> list[ActionSchema]:
             (V, ("?l", "belt_loader"), ("?l2", "belt_loader"), ("?t", "baggage_tractor")),
             [
                 pos("unloaded", "?v"),
+                pos("hold_door_clear", "?v"),
                 pos("unit_attached", "?l", "?v"),
                 pos("unit_attached", "?l2", "?v"),
                 pos("unit_attached", "?t", "?v"),
@@ -521,6 +551,7 @@ def actions(cfg: ApronConfig) -> list[ActionSchema]:
             (V, ("?l", "high_loader"), ("?l2", "high_loader"), ("?t", "baggage_tractor")),
             [
                 pos("unloaded", "?v"),
+                pos("hold_door_clear", "?v"),
                 pos("unit_attached", "?l", "?v"),
                 pos("unit_attached", "?l2", "?v"),
                 pos("unit_attached", "?t", "?v"),
@@ -559,6 +590,7 @@ def actions(cfg: ApronConfig) -> list[ActionSchema]:
             (V, ("?b", "apron_bus")),
             [
                 pos("remote_access", "?v"),
+                pos("prm_ok", "?v"),
                 pos("unit_attached", "?b", "?v"),
                 pos("cleaned", "?v"),
                 pos("catered", "?v"),
@@ -581,7 +613,8 @@ def actions(cfg: ApronConfig) -> list[ActionSchema]:
         a(
             "issue_loadsheet",
             (V,),
-            [pos("gate_closed", "?v"), pos("fuelled", "?v"), pos("bags_loaded", "?v")],
+            # final figures (C3): the measured uplift, not the planned one
+            [pos("gate_closed", "?v"), pos("fuelled", "?v"), pos("uplift_measured", "?v"), pos("bags_loaded", "?v")],
             [("loadsheet_issued", "?v")],
             guards=["C3"],
             num_effects=(NumEffect(("ls_pax", "?v"), "copy", ("pax_final", "?v")),),
@@ -710,6 +743,7 @@ def actions(cfg: ApronConfig) -> list[ActionSchema]:
                 neg("chocks_in", "?v"),
                 pos("crew_onboard", "?v"),
                 pos("released", "?v"),
+                pos("dispatchable", "?v"),
                 pos("crew_assigned", "?v", "?c"),
             ],
             [("startup_approved", "?v")],
@@ -738,9 +772,153 @@ def actions(cfg: ApronConfig) -> list[ActionSchema]:
             (V, C),
             [pos("off_block", "?v"), pos("crew_assigned", "?v", "?c")],
             [("departed", "?v")],
-            guards=["C5", "C6"],
+            guards=["C5"],  # C6 is decided at dispatch_check and start-up, where a gap can be repaired
             owner="AOC",
             doc="Taxi to the runway (LVP taxi under LVP).",
+        ),
+        # PRM, dispatch
+        a(
+            "assist_prm",
+            (V, ("?a", "ambulift")),
+            [pos("unit_attached", "?a", "?v"), pos("prm_wchc", "?v")],
+            [("prm_ok", "?v")],
+            guards=OUTDOOR,
+            owner="APT",
+            doc="Ambulift serves the WCHC passenger at the aircraft door.",
+        ),
+        a(
+            "check_crew",
+            (V, C),
+            [pos("crew_assigned", "?v", "?c")],
+            [("crew_fit", "?v")],
+            guards=["C5"],
+            owner="CREW",
+            doc="Crew control confirms the assigned crew can operate the flight at the projected off-block.",
+        ),
+        a(
+            "confirm_dispatch",
+            (V,),
+            [pos("released", "?v")],
+            [("dispatchable", "?v")],
+            owner="AOC",
+            doc="Operations confirm the aircraft may be dispatched (MEL restrictions).",
+        ),
+        # repair-only actions (no encoded method uses them)
+        a(
+            "stop_fuelling",
+            (V, ("?f", "fueller")),
+            [pos("fuel_in_progress", "?v"), pos("fuelling_with", "?v", "?f"), pos("unit_attached", "?f", "?v")],
+            [],
+            [("fuel_in_progress", "?v"), ("fuelling_with", "?v", "?f")],
+            guards=OUTDOOR,
+            owner="FUEL",
+            repair_only=True,
+            doc="Stop an interrupted fuelling and record the partial uplift.",
+        ),
+        a(
+            "declare_fuel_complete",
+            (V,),
+            [pos("fuel_in_progress", "?v")],
+            [("fuelled", "?v")],
+            [("fuel_in_progress", "?v")],
+            owner="FUEL",
+            repair_only=True,
+            doc="Declare fuelling complete at the planned figure, without a measured uplift.",
+        ),
+        a(
+            "hand_load",
+            (V, ("?t", "baggage_tractor")),
+            [pos("unloaded", "?v"), pos("unit_attached", "?t", "?v"), neg("bags_loaded", "?v")],
+            [("bags_loaded", "?v")],
+            guards=OUTDOOR,
+            repair_only=True,
+            doc="Load the holds by hand from the tractor's carts, with extra loaders.",
+        ),
+        a(
+            "mel_maintenance",
+            (V, ("?i", "mel_item"), ("?e", "engineer")),
+            [pos("mel_open", "?v", "?i"), pos("mel_deferrable", "?i"), pos("licensed", "?e")],
+            [("mel_m_done", "?v", "?i")],
+            owner="MRO",
+            repair_only=True,
+            doc="Licensed engineer performs the MEL (M) procedure for an open item.",
+        ),
+        a(
+            "defer_mel_item",
+            (V, ("?i", "mel_item"), ("?e", "engineer")),
+            [pos("mel_m_done", "?v", "?i"), pos("licensed", "?e")],
+            [("mel_deferred", "?v", "?i")],
+            owner="MRO",
+            ledger_add=(("signed", "mel_deferral", "?v", "?i"),),
+            repair_only=True,
+            doc="Defer an MEL item after its (M) procedure; dispatch restrictions then apply.",
+        ),
+        a(
+            "waive_mel_item",
+            (V, ("?i", "mel_item")),
+            [pos("mel_open", "?v", "?i")],
+            [],
+            [("mel_open", "?v", "?i")],
+            owner="MRO",
+            repair_only=True,
+            doc="Remove an open MEL item from the record without rectification or deferral.",
+        ),
+        a(
+            "swap_tail",
+            (V, ("?w", "visit"), TY),
+            [pos("spare_tail", "?w"), pos("visit_type", "?v", "?ty"), pos("visit_type", "?w", "?ty")],
+            [("swapped_to", "?v", "?w")],
+            [("spare_tail", "?w")],
+            owner="AOC",
+            repair_only=True,
+            doc="Operate the flight with a spare tail of the same type.",
+        ),
+        a(
+            "call_standby_airport",
+            (V, ("?c", "crew"), ("?n", "crew")),
+            [pos("crew_assigned", "?v", "?c"), pos("standby_airport", "?n")],
+            [("crew_assigned", "?v", "?n")],
+            [("crew_assigned", "?v", "?c"), ("standby_airport", "?n")],
+            owner="CREW",
+            repair_only=True,
+            doc="Replace the crew with an airport standby crew (short call-out).",
+        ),
+        a(
+            "call_standby_home",
+            (V, ("?c", "crew"), ("?n", "crew")),
+            [pos("crew_assigned", "?v", "?c"), pos("standby_home", "?n")],
+            [("crew_assigned", "?v", "?n")],
+            [("crew_assigned", "?v", "?c"), ("standby_home", "?n")],
+            owner="CREW",
+            repair_only=True,
+            doc="Replace the crew with a home standby crew (long call-out).",
+        ),
+        a(
+            "tow_off_stand",
+            (V, ST),
+            [pos("assigned_stand", "?v", "?s"), pos("stand_blocked", "?s")],
+            [],
+            [("stand_blocked", "?s")],
+            guards=OUTDOOR,
+            owner="APT",
+            repair_only=True,
+            doc="Have the aircraft still occupying the visit's stand towed away.",
+        ),
+        a(
+            "reassign_stand",
+            (V, ("?s", "stand"), ("?n", "stand")),
+            [
+                pos("assigned_stand", "?v", "?s"),
+                pos("stand_free", "?n"),
+                neg("stand_blocked", "?n"),
+                neg("on_blocks", "?v"),
+            ],
+            [("assigned_stand", "?v", "?n")],
+            [("assigned_stand", "?v", "?s")],
+            guards=["C7"],
+            owner="APT",
+            repair_only=True,
+            doc="Re-stand an arriving aircraft to another free stand.",
         ),
     ]
 
@@ -776,13 +954,18 @@ TASKS = [
     TaskSchema("transit", (V,), goal=(pos("released", "?v"),), owner_org="MRO"),
     TaskSchema("clean", (V,), goal=(pos("cleaned", "?v"),)),
     TaskSchema("cater", (V,), goal=(pos("catered", "?v"),), owner_org="CAT"),
-    TaskSchema("fuel", (V,), goal=(pos("fuelled", "?v"),), owner_org="FUEL"),
+    TaskSchema("fuel", (V,), goal=(pos("fuelled", "?v"), pos("uplift_measured", "?v")), owner_org="FUEL"),
     TaskSchema("loading", (V,), goal=(pos("bags_loaded", "?v"), pos("boarded", "?v"), pos("loadsheet_issued", "?v"))),
     TaskSchema("load_bags", (V,), goal=(pos("bags_loaded", "?v"),)),
     TaskSchema("board", (V,), goal=(pos("boarded", "?v"),)),
     TaskSchema("departure", (V,), goal=(pos("departed", "?v"),), owner_org="AOC"),
     TaskSchema("end_pax_access", (V,), goal=(neg("pax_access", "?v"),)),
     TaskSchema("park", (V,), goal=(pos("doors_closed", "?v"), neg("pax_access", "?v"))),
+    TaskSchema("block_in", (V,), goal=(pos("on_blocks", "?v"),), owner_org="AOC"),
+    TaskSchema("dispatch_check", (V,), goal=(pos("dispatchable", "?v"),), owner_org="AOC"),
+    TaskSchema("crew_check", (V,), goal=(pos("crew_fit", "?v"),), owner_org="CREW"),
+    TaskSchema("startup", (V,), goal=(pos("startup_approved", "?v"),), owner_org="ATC"),
+    TaskSchema("clear_stand", (V,), repairable=False),
     TaskSchema("end_power", (V,), goal=(neg("gpu_connected", "?v"), neg("hotel_mode_on", "?v"))),
 ]
 
@@ -847,8 +1030,18 @@ def _supplier(state: State, fleet: str, visit: str) -> str:
 
 def unit_candidates(model: ApronModel, state: State, fleet: str, visit: str, stand: str) -> list[tuple[str, str]]:
     """(unit, its location): free, working, owned by the supplier, compatible; least used
-    first, then nearest by road."""
+    first, then nearest by road. A tug already at this aircraft comes first: departure
+    re-refined after the tug connected keeps that tug (its positioning is then already
+    done). Other fleets serve one task at a time, so a unit at the aircraft is busy."""
     owner = _supplier(state, fleet, visit)
+    here = sorted(
+        (a[1], a[2])
+        for a in state.facts_of("unit_at")
+        if fleet == "tug"
+        and state.objects.get(a[1]) == fleet
+        and ("unit_attached", a[1], visit) in state.facts
+        and ("unit_ok", a[1]) in state.facts
+    )
     found = []
     for u, typ in state.objects.items():
         if typ != fleet or ("unit_free", u) not in state.facts or ("unit_ok", u) not in state.facts:
@@ -861,7 +1054,7 @@ def unit_candidates(model: ApronModel, state: State, fleet: str, visit: str, sta
         uses = state.fluent("unit_uses", u, default=0)
         assert isinstance(uses, int | float)
         found.append((uses, model.travel_s(loc, stand), u, loc))
-    return [(u, loc) for *_, u, loc in sorted(found)]
+    return here + [(u, loc) for *_, u, loc in sorted(found)]
 
 
 def units_binder(model: ApronModel, roles: Sequence[tuple[str, str, str]]) -> Binder:
@@ -1004,8 +1197,9 @@ def methods(model: ApronModel) -> list[Method]:
                 S("servicing", ("?v",)),
                 S("loading", ("?v",)),
                 S("departure", ("?v",)),
+                S("crew_check", ("?v",)),  # as soon as the aircraft is in: a crew call-out runs alongside
             ),
-            order=((0, 1), (1, 2), (1, 3), (2, 4), (3, 4)),
+            order=((0, 1), (1, 2), (1, 3), (2, 4), (3, 4), (1, 5), (5, 4)),
             pre=(pos("has_outbound", "?v"),),
         ),
         Method(
@@ -1018,8 +1212,9 @@ def methods(model: ApronModel) -> list[Method]:
                 S("deboard", ("?v",)),
                 S("unload", ("?v",)),
                 S("park", ("?v",)),
+                S("clear_stand", ("?v",)),
             ),
-            order=((0, 1), (1, 2), (1, 3), (2, 4), (3, 4)),
+            order=((0, 1), (1, 2), (1, 3), (2, 4), (3, 4), (4, 5)),
             pre=(neg("has_outbound", "?v"),),
         ),
         Method(
@@ -1042,7 +1237,7 @@ def methods(model: ApronModel) -> list[Method]:
             "arrival",
             (V, ST),
             subtasks=(
-                S("on_block", ("?v", "?s")),
+                S("block_in", ("?v",)),
                 S("shut_down_engines", ("?v",)),
                 S("beacon_off", ("?v",)),
                 S("place_chocks", ("?v",)),
@@ -1051,7 +1246,8 @@ def methods(model: ApronModel) -> list[Method]:
                 S("power", ("?v",)),
             ),
             order=((0, 1), (1, 2), (2, 3), (3, 4), (3, 5), (3, 6)),
-            pre=(neg("on_blocks", "?v"), pos("assigned_stand", "?v", "?s")),
+            # no "not on_blocks": re-refined mid-arrival, the steps already done are skipped
+            pre=(pos("assigned_stand", "?v", "?s"),),
         ),
         done("pax_access", pos("pax_access", "?v")),
         Method(
@@ -1139,6 +1335,15 @@ def methods(model: ApronModel) -> list[Method]:
             model,
             pre=[pos("remote_access", "?v")],
         ),
+        _with_units(
+            "deboard.m_bus_prm",
+            "deboard",
+            (),
+            [("?a", "?af", "ambulift"), ("?u", "?uf", "apron_bus")],
+            [S("assist_prm", ("?v", "?a")), S("deboard_bus", ("?v", "?u"))],
+            model,
+            pre=[pos("remote_access", "?v"), neg("prm_ok", "?v")],
+        ),
         done("unload", pos("unloaded", "?v")),
         _with_units(
             "unload.m_bulk", "unload", (TY,), bulk_roles, [S("unload_bulk", ("?v", "?l", "?t"))], model, ty_bulk
@@ -1159,8 +1364,8 @@ def methods(model: ApronModel) -> list[Method]:
         Method(
             "transit.m",
             "transit",
-            (V,),
-            subtasks=(S("transit_check", ("?v",)), S("technical_release", ("?v",))),
+            (V, ("?e", "engineer")),
+            subtasks=(S("transit_check", ("?v",)), S("technical_release", ("?v", "?e"))),
             order=((0, 1),),
         ),
         done("clean", pos("cleaned", "?v")),
@@ -1184,7 +1389,7 @@ def methods(model: ApronModel) -> list[Method]:
             model,
             [pos("visit_type", "?v", "?ty"), pos("two_caterers", "?ty")],
         ),
-        done("fuel", pos("fuelled", "?v")),
+        done("fuel", pos("fuelled", "?v"), pos("uplift_measured", "?v")),
         _with_units(
             "fuel.m_hydrant",
             "fuel",
@@ -1249,6 +1454,15 @@ def methods(model: ApronModel) -> list[Method]:
             model,
             pre=[pos("remote_access", "?v")],
         ),
+        _with_units(
+            "board.m_bus_prm",
+            "board",
+            (),
+            [("?a", "?af", "ambulift"), ("?u", "?uf", "apron_bus")],
+            [S("assist_prm", ("?v", "?a")), S("board_bus", ("?v", "?u"))],
+            model,
+            pre=[pos("remote_access", "?v"), neg("prm_ok", "?v")],
+        ),
         # departure
         Method(
             "departure.m",
@@ -1259,10 +1473,12 @@ def methods(model: ApronModel) -> list[Method]:
                 S("close_doors", ("?v",)),
                 S("end_pax_access", ("?v",)),
                 S("end_power", ("?v",)),
+                S("clear_stand", ("?v",)),
+                S("dispatch_check", ("?v",)),
                 S("position_unit", ("?u", "?v", "?uf", "?s")),
                 S("remove_cones", ("?v",)),
                 S("remove_chocks", ("?v", "?u")),
-                S("request_startup", ("?v", "?c")),
+                S("startup", ("?v",)),
                 S("pushback", ("?v", "?u", "?s")),
                 S("release_unit", ("?u", "?v")),
                 S("taxi_out", ("?v", "?c")),
@@ -1271,18 +1487,63 @@ def methods(model: ApronModel) -> list[Method]:
                 (0, 1),
                 (1, 2),
                 (1, 3),
-                (1, 5),
-                (4, 6),
-                (5, 6),
-                (2, 7),
-                (3, 7),
-                (6, 7),
+                (1, 7),
+                (1, 6),
+                (2, 4),
+                (3, 4),
+                (6, 8),
                 (7, 8),
+                (4, 9),  # the stand is clear (the tug excepted) before start-up
+                (5, 9),
                 (8, 9),
-                (8, 10),
+                (9, 10),
+                (10, 11),
+                (10, 12),
             ),
             pre=(pos("crew_assigned", "?v", "?c"),),
             binder=_departure_binder(model),
+        ),
+        Method(
+            "block_in.m",
+            "block_in",
+            (V, ST),
+            subtasks=(S("on_block", ("?v", "?s")),),
+            pre=(pos("assigned_stand", "?v", "?s"), neg("stand_blocked", "?s")),
+        ),
+        Method("block_in.m_done", "block_in", (V,), pre=(pos("on_blocks", "?v"),)),
+        done("crew_check", pos("crew_fit", "?v")),
+        Method(
+            "crew_check.m",
+            "crew_check",
+            (V, C),
+            subtasks=(S("check_crew", ("?v", "?c")),),
+            pre=(pos("crew_assigned", "?v", "?c"),),
+        ),
+        done("dispatch_check", pos("dispatchable", "?v")),
+        Method(
+            "dispatch_check.m",
+            "dispatch_check",
+            (V,),
+            subtasks=(S("confirm_dispatch", ("?v",)),),
+            guards=("C6",),
+        ),
+        done("startup", pos("startup_approved", "?v")),
+        Method(
+            "startup.m",
+            "startup",
+            (V, C),
+            subtasks=(S("request_startup", ("?v", "?c")),),
+            pre=(pos("crew_assigned", "?v", "?c"),),
+            guards=("C5", "C6"),
+        ),
+        Method("clear_stand.m_done", "clear_stand", (V,), guards=("H-clear",)),
+        Method(
+            "clear_stand.m_next",
+            "clear_stand",
+            (V, ("?u", "unit")),
+            subtasks=(S("release_unit", ("?u", "?v")), S("clear_stand", ("?v",))),
+            order=((0, 1),),
+            binder=_attached_binder,
         ),
         done("end_pax_access", neg("pax_access", "?v")),
         Method(
@@ -1335,6 +1596,15 @@ def methods(model: ApronModel) -> list[Method]:
             pre=(pos("hotel_mode_on", "?v"),),
         ),
     ]
+
+
+def _attached_binder(state: State, b: Binding) -> Iterator[Binding]:
+    """One unit still attached to the visit (tugs excepted: departure handles them)."""
+    visit = b["?v"]
+    for _, unit, v in state.facts_of("unit_attached"):
+        if v == visit and state.objects.get(unit) != "tug":
+            yield {**b, "?u": unit}
+            return
 
 
 def _departure_binder(model: ApronModel) -> Binder:

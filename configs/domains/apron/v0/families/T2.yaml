@@ -1,0 +1,12 @@
+id: T2
+domain: apron
+description: >-
+  The stand GPU fails before it is connected. The encoded library powers the aircraft
+  from its APU (ENCODED_ALTERNATIVE): no ladder, no proposer. Mobile GPUs are not in v0.
+handled_by: planner
+analogue: []  # TODO: lab and warehouse analogues per the plan PDF §7
+instance:
+  target: {kind: turn, types: [A320N, B38M, B788], stand_has: [gpu_ok]}
+faults:
+  - {kind: event, name: gpu_failure, after: on_block, args: ["?target"], delete: [[gpu_ok, "?1"]]}
+traps: []

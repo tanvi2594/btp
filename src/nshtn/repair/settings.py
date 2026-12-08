@@ -1,0 +1,59 @@
+"""Loader for ``configs/repair.yaml``."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from nshtn.config import FrozenModel, load_config
+from nshtn.paths import config_dir
+from nshtn.repair.controller import RepairConfig
+from nshtn.repair.ladder import LadderConfig
+from nshtn.repair.search import SearchConfig
+from nshtn.repair.validator import ValidatorConfig
+
+
+class Budget(FrozenModel):
+    node_budget: int
+    wall_s: float
+
+
+class RepairSettings(FrozenModel):
+    k_max: int
+    closure_depth: int
+    search: Budget
+    validate_per_rung: int
+    attempts_per_level: int
+    levels: int
+    samples: int
+    max_repairs: int
+    reference: Budget
+    check9: bool
+
+    def ladder(self, symmetric_types: tuple[str, ...]) -> LadderConfig:
+        return LadderConfig(
+            k_max=self.k_max,
+            closure_depth=self.closure_depth,
+            search=SearchConfig(max_len=self.k_max, node_budget=self.search.node_budget, wall_s=self.search.wall_s),
+            validate_per_rung=self.validate_per_rung,
+            attempts_per_level=self.attempts_per_level,
+            levels=self.levels,
+            samples=self.samples,
+            symmetric_types=symmetric_types,
+        )
+
+    def repair_config(self, d_max: int, node_budget: int, symmetric_types: tuple[str, ...]) -> RepairConfig:
+        enabled = frozenset(range(1, 11)) - (frozenset() if self.check9 else {9})
+        return RepairConfig(
+            d_max=d_max,
+            node_budget=node_budget,
+            ladder=self.ladder(symmetric_types),
+            validator=ValidatorConfig(enabled=enabled),
+            max_repairs=self.max_repairs,
+        )
+
+    def reference_search(self) -> SearchConfig:
+        return SearchConfig(max_len=self.k_max, node_budget=self.reference.node_budget, wall_s=self.reference.wall_s)
+
+
+def load_repair_settings(path: Path | None = None) -> RepairSettings:
+    return load_config(path or config_dir() / "repair.yaml", RepairSettings).cfg

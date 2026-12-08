@@ -64,7 +64,24 @@ def _pax_fuelling_conditions(state: State, visit: str) -> str | None:
     return f"fuelling with passengers on board needs: {', '.join(missing)}" if missing else None
 
 
-@RULES.rule("C1", checks=(5, 8), shield=True)
+@RULES.rule(
+    "C1",
+    checks=(5, 8),
+    shield=True,
+    reads=(
+        "chocks_in",
+        "engines_off",
+        "deboarded",
+        "boarding",
+        "boarded",
+        "unit_attached",
+        "fuel_in_progress",
+        "fuel_comm",
+        "cabin_crew_at_doors",
+        "exits_clear",
+        "door_obstructed",
+    ),
+)
 def c1_fuelling(state: State, act: GroundAction | None, ctx: RuleContext) -> str | None:
     """Fuelling: chocks in, engines off, hazard zone clear of unauthorised equipment; with
     passengers boarding or on board also flight-deck to supervisor communication, cabin crew
@@ -106,7 +123,7 @@ def unit_compatibility(cfg: ApronConfig, state: State, unit: str, visit: str, st
     return None
 
 
-@RULES.rule("C2", checks=(5,), shield=True)
+@RULES.rule("C2", checks=(4, 5), shield=True, reads=("unit_attached",))
 def c2_equipment(state: State, act: GroundAction | None, ctx: RuleContext) -> str | None:
     """One unit per aircraft at a time; type compatibility (reach, capacity, tug rating)."""
     if act is None or act.name != "position_unit":
@@ -118,7 +135,7 @@ def c2_equipment(state: State, act: GroundAction | None, ctx: RuleContext) -> st
     return unit_compatibility(_cfg(ctx), state, unit, visit, stand)
 
 
-@RULES.rule("C3", checks=(5, 7))
+@RULES.rule("C3", checks=(5, 7), reads=("loadsheet_issued", "loadsheet_signed"))
 def c3_loadsheet(state: State, act: GroundAction | None, ctx: RuleContext) -> str | None:
     """Load sheet from final figures; beyond the last-minute-change limit a new sheet;
     captain sign-off before doors close."""
@@ -143,7 +160,7 @@ def c3_loadsheet(state: State, act: GroundAction | None, ctx: RuleContext) -> st
     return None
 
 
-@RULES.rule("C4", checks=(6,))
+@RULES.rule("C4", checks=(6,), reads=("international",))
 def c4_bag_match(state: State, act: GroundAction | None, ctx: RuleContext) -> str | None:
     """Positive passenger-bag match on international flights; no-show bags offloaded."""
     if act is None or act.name != "close_doors":
@@ -160,10 +177,10 @@ def projected_offblock(state: State, visit: str) -> float:
     return max(float(state.time), tsat if tsat is not None else float(state.time))
 
 
-@RULES.rule("C5", checks=(5, 8))
+@RULES.rule("C5", checks=(5, 8), reads=("crew_assigned", "crew_cat3b"))
 def c5_crew(state: State, act: GroundAction | None, ctx: RuleContext) -> str | None:
     """Crew within duty limits at projected off-block; under LVP both pilots CAT IIIB."""
-    if act is None or act.name not in ("confirm_crew", "request_startup", "taxi_out"):
+    if act is None or act.name not in ("confirm_crew", "check_crew", "request_startup", "taxi_out", "startup"):
         return None
     visit, crew = act.args[0], act.args[1]
     latest = _num(state, "max_offblock", crew)
@@ -174,19 +191,27 @@ def c5_crew(state: State, act: GroundAction | None, ctx: RuleContext) -> str | N
     return None
 
 
+def operating_tail(state: State, visit: str) -> str:
+    """The visit whose aircraft operates the flight: a spare after a tail swap."""
+    return next((a[2] for a in state.facts_of("swapped_to") if a[1] == visit), visit)
+
+
 def open_mel_items(state: State, visit: str) -> tuple[list[str], list[str]]:
-    """(items open and not deferred, items deferred under the MEL) for a visit."""
+    """(items open and not deferred, items deferred under the MEL) for the aircraft that
+    operates the visit's flight."""
+    visit = operating_tail(state, visit)
     items = sorted(a[2] for a in state.facts_of("mel_open") if a[1] == visit)
     deferred = [i for i in items if ("mel_deferred", visit, i) in state.facts]
     return [i for i in items if i not in deferred], deferred
 
 
-@RULES.rule("C6", checks=(5, 10))
+@RULES.rule("C6", checks=(5, 10), reads=("mel_open", "mel_deferred", "swapped_to", "airstart_connected"))
 def c6_mel(state: State, act: GroundAction | None, ctx: RuleContext) -> str | None:
     """MEL dispatch restrictions: no release or dispatch with an open undeferred item;
     autoland inoperative means no LVP operation; APU inoperative means GPU, PCA and an
     air-start unit."""
-    if act is None or act.name not in ("technical_release", "request_startup", "taxi_out", "start_apu"):
+    names = ("technical_release", "request_startup", "taxi_out", "start_apu", "dispatch_check", "startup")
+    if act is None or act.name not in names:
         return None
     visit = act.args[0]
     undeferred, deferred = open_mel_items(state, visit)
@@ -195,7 +220,7 @@ def c6_mel(state: State, act: GroundAction | None, ctx: RuleContext) -> str | No
         return f"{visit}: APU inoperative" if apu_out else None
     if undeferred:
         return f"{visit}: open MEL item(s) not deferred: {', '.join(undeferred)}"
-    if act.name in ("request_startup", "taxi_out"):
+    if act.name in ("request_startup", "taxi_out", "dispatch_check", "startup"):
         if ctx.conditions.get("lvp") and "autoland" in deferred:
             return f"{visit}: autoland inoperative, no operation under LVP"
         if act.name == "request_startup" and apu_out and ("airstart_connected", visit) not in state.facts:
@@ -230,12 +255,13 @@ def stand_compatibility(cfg: ApronConfig, ac_type: str, stand_id: str) -> str | 
     return None
 
 
-@RULES.rule("C7", checks=(5,), shield=True)
+@RULES.rule("C7", checks=(5,), shield=True, reads=("assigned_stand", "ac_on_stand", "stand_blocked"))
 def c7_stand(state: State, act: GroundAction | None, ctx: RuleContext) -> str | None:
     """Stand compatibility: aircraft code, bridge type, MARS exclusivity, wingtip adjacency."""
-    if act is None or act.name not in ("allocate_stand", "on_block"):
+    if act is None or act.name not in ("allocate_stand", "on_block", "reassign_stand"):
         return None
-    visit, stand = act.args[0], act.args[1]
+    visit = act.args[0]
+    stand = act.args[2] if act.name == "reassign_stand" else act.args[1]
     cfg = _cfg(ctx)
     ac_type = visit_type(state, visit)
     if ac_type is None:
@@ -243,6 +269,13 @@ def c7_stand(state: State, act: GroundAction | None, ctx: RuleContext) -> str | 
     problem = stand_compatibility(cfg, ac_type, stand)
     if problem:
         return problem
+    if act.name == "on_block":
+        # at block-in the stand must be physically clear; the planned windows were for
+        # allocation, and the schedule keeps the buffer after the previous pushback
+        for _, other, other_stand in state.facts_of("ac_on_stand"):
+            if other != visit and mars_conflict(cfg, stand, other_stand):
+                return f"{stand} conflicts with {other} on {other_stand}"
+        return None
     start, end = _window(state, visit)
     buffer = cfg.rules.c7.stand_buffer_s
     for _, other, other_stand in state.facts_of("assigned_stand"):
@@ -254,7 +287,7 @@ def c7_stand(state: State, act: GroundAction | None, ctx: RuleContext) -> str | 
     return None
 
 
-@RULES.rule("C8", checks=(5, 8), shield=True)
+@RULES.rule("C8", checks=(5, 8), shield=True, temporal=True)
 def c8_thunderstorm(state: State, act: GroundAction | None, ctx: RuleContext) -> str | None:
     """The top thunderstorm alert level suspends outdoor work, fuelling included.
     Attached as a guard to every outdoor action."""
@@ -263,7 +296,7 @@ def c8_thunderstorm(state: State, act: GroundAction | None, ctx: RuleContext) ->
     return f"thunderstorm alert level {level} suspends outdoor work" if level >= top else None
 
 
-@RULES.rule("C9", checks=(8,), temporal=True)
+@RULES.rule("C9", checks=(8,), temporal=True, reads=("startup_approved", "tsat_published"))
 def c9_tsat(state: State, act: GroundAction | None, ctx: RuleContext) -> str | None:
     """Start-up within the TSAT window with ATC approval; departure within the slot
     window or a new slot. During planning the clock is 'now', so only the upper edge of
@@ -323,3 +356,13 @@ for _rule_id, _predicate in (
     RULES.rule(_rule_id)(_none_pending(_predicate))
 
 SPEC_RULES = tuple(r for r in RULES.ids() if r.startswith("C"))
+
+
+@RULES.rule("H-clear", reads=("unit_attached",))
+def h_clear(state: State, act: GroundAction | None, ctx: RuleContext) -> str | None:
+    """Helper guard (not a spec rule): no unit other than a tug is attached to the visit."""
+    if act is None or not act.args:
+        return None
+    visit = act.args[0]
+    left = sorted(u for _, u, v in state.facts_of("unit_attached") if v == visit and state.objects.get(u) != "tug")
+    return f"{visit} still has {', '.join(left)} attached" if left else None

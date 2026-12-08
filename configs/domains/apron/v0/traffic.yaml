@@ -50,6 +50,10 @@ load_factor: {min: {value: 0.7, todo: "passenger load factor"}, max: {value: 0.9
 bags_per_pax: {value: 0.8, todo: "checked bags per passenger"}
 ctot_share: {value: 0.2, todo: "share of departures carrying an ATFM slot"}
 ctot_offset_s: {min: {value: 0, todo: "CTOT later than TOBT plus taxi"}, max: {value: 900, todo: "max"}}
+prm_wchc_share: {value: 0.1, todo: "share of departures and arrivals with a WCHC passenger (PSM)"}
+licensed_engineers: {value: 3, todo: "licensed engineers on shift for releases and MEL work"}
 crew:
+  standby_airport: {value: 2, todo: "standby crews at the airport (short call-out)"}
+  standby_home: {value: 2, todo: "standby crews at home (long call-out)"}
   offblock_margin_s: {min: {value: 3600, todo: "latest allowed off-block after STD, from FDP limits"}, max: {value: 14400, todo: "max"}}
   cat3b_share: {value: 0.7, todo: "share of crews with both pilots CAT IIIB qualified"}

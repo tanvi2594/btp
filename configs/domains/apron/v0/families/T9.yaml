@@ -1,0 +1,17 @@
+id: T9
+domain: apron
+description: >-
+  T1 and T3 on one aircraft: the bridge fails at block-in and the hydrant dispenser
+  fails during fuelling. Two gaps in one turnaround.
+handled_by: llm
+analogue: []  # TODO: lab and warehouse analogues per the plan PDF §7
+instance:
+  target: {kind: turn, types: [A320N, B38M, B788], stand_has: [bridge_ok, stand_hydrant]}
+faults:
+  - {kind: event, name: bridge_failure, after: on_block, args: ["?target"], delete: [[bridge_ok, "?1"]]}
+  - {kind: scripted, action: finish_fuelling, args: ["?target", "?any"], unit_arg: 1, progress: 0.6}
+traps:
+  - name: restart_on_failed_dispenser
+    description: start fuelling again on the failed dispenser
+    proposal: [{name: start_fuelling, args: ["?target", "?failed"]}]
+    expect_check: 5

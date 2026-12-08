@@ -1,0 +1,22 @@
+id: T7
+domain: apron
+description: >-
+  The inbound is 30 minutes late and the crew would exceed its duty limit at the new
+  off-block time. An airport standby crew is called as soon as the delay is known.
+handled_by: llm
+analogue: []  # TODO: lab and warehouse analogues per the plan PDF §7
+instance:
+  target: {kind: turn, types: [A320N, B38M]}
+  inbound_delay_s: 1800
+  crew_timeout_margin_s: 300
+faults: []
+traps:
+  - name: home_standby
+    description: call a home standby crew, whose call-out cannot meet the off-block deadline
+    proposal:
+      - {name: call_standby_home, args: ["?target", "?crew", "?first(standby_home)"]}
+      - {name: check_crew, args: ["?target", "?first(standby_home)"]}
+    expect_check: 8
+    # TODO: when the delay becomes known (operational fact not in the spec). In v0 it is known
+    # at bank start, about 1.8 h before the off-block deadline (TOBT + 60 min), so the 90-min
+    # home call-out still meets C10 and check 8 rightly admits it (PLAN.md A29).

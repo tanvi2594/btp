@@ -32,6 +32,9 @@ class FaultSpec(FrozenModel):
     unit_arg: int = 0
     progress: float = Field(default=0.5, ge=0.0, le=1.0)
     occurrence: int = 1  # the n-th matching action
+    # extra facts changed when the unit fails; "?N" is the N-th argument of the action
+    add: list[list[str]] = Field(default_factory=list)
+    delete: list[list[str]] = Field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -39,6 +42,13 @@ class Fault:
     offset_s: int  # after the action's start
     unit: str
     cause: str
+    add: tuple[tuple[str, ...], ...] = ()
+    delete: tuple[tuple[str, ...], ...] = ()
+
+
+def bind_atom(template: list[str], args: tuple[str, ...]) -> tuple[str, ...]:
+    """Replace "?N" by the N-th action argument."""
+    return tuple(args[int(x[1:])] if x.startswith("?") and x[1:].isdigit() else x for x in template)
 
 
 @dataclass
@@ -64,7 +74,13 @@ class FaultModel:
                 continue
             self._seen[k] = self._seen.get(k, 0) + 1
             if self._seen[k] == spec.occurrence:
-                return Fault(round(spec.progress * duration_s), action.args[spec.unit_arg], f"scripted fault {k}")
+                return Fault(
+                    round(spec.progress * duration_s),
+                    action.args[spec.unit_arg],
+                    f"scripted fault {k}",
+                    tuple(bind_atom(a, action.args) for a in spec.add),
+                    tuple(bind_atom(a, action.args) for a in spec.delete),
+                )
         if not self.mtbf_enabled:
             return None
         rng = self.streams.get("faults")

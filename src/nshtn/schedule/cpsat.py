@@ -153,6 +153,11 @@ def solve(spec: ScheduleSpec, travel: TravelFn, params: SolverParams = DEFAULT_P
         for a_i, a in enumerate(spans):
             for b in spans[a_i + 1 :]:
                 xa, xb = assign[(a.id, u)], assign[(b.id, u)]
+                if a.group == b.group and (a.first < b.first < a.last or b.first < a.first < b.last):
+                    # spans are rebuilt from (unit, group) names in step order: two spans of
+                    # one group whose step ranges interleave never share a unit
+                    m.add_bool_or([xa.negated(), xb.negated()])
+                    continue
                 order = m.new_bool_var(f"o[{a.id},{b.id},{u}]")
                 m.add(start[b.first] >= end[a.last] + travel(a.location, b.location)).only_enforce_if([xa, xb, order])
                 m.add(start[a.first] >= end[b.last] + travel(b.location, a.location)).only_enforce_if(
@@ -292,13 +297,17 @@ def assign_units(
     """The plan's actions with each span's unit replaced by the scheduled one and each
     span's 'from' location set to where that unit was before."""
     out = dict(actions)
+    # one simultaneous renaming per step: a step shared by two spans (two belt loaders
+    # on one hold) must not be renamed twice when the solver swaps their units
+    rename: dict[int, dict[str, str]] = {}
     for sp in spec.spans:
         new = schedule.unit_of[sp.id]
-        if new == sp.unit:
-            continue
-        for i in sp.steps:
-            a = out[i]
-            out[i] = GroundAction(a.name, tuple(new if x == sp.unit else x for x in a.args))
+        if new != sp.unit:
+            for i in sp.steps:
+                rename.setdefault(i, {})[sp.unit] = new
+    for i, mapping in rename.items():
+        a = out[i]
+        out[i] = GroundAction(a.name, tuple(mapping.get(x, x) for x in a.args))
     by_unit: dict[str, list[SpanSpec]] = {}
     for sp in spec.spans:
         by_unit.setdefault(schedule.unit_of[sp.id], []).append(sp)

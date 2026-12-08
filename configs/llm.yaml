@@ -1,0 +1,18 @@
+# LLM proposer settings (M5). The key is never stored here: it is read from the
+# environment variable named below (or from a git-ignored .env file in the repository root).
+provider: groq
+base_url: https://api.groq.com/openai/v1      # any OpenAI-compatible endpoint (vLLM, Ollama, Groq)
+model: openai/gpt-oss-120b       # open weights; also on this key: openai/gpt-oss-20b, qwen/qwen3.8-27b
+api_key_env: GROQ_API_KEY
+temperature: 0.2
+max_tokens: 3000           # reasoning models spend tokens thinking before the JSON
+timeout_s: 60
+retries: 8                 # on rate limits (HTTP 429, waits as the endpoint asks) and server errors
+json_mode: true            # ask the endpoint for a JSON object
+extra:                     # passed through to the endpoint as is
+  reasoning_effort: medium
+prompt:
+  max_actions: 20          # action schemas shown, nearest to the goal first
+  max_facts: 120           # state facts shown
+  max_objects_per_type: 12
+log_dir: runs/llm_logs     # every prompt and answer, JSONL (the key is never logged)

@@ -1,0 +1,12 @@
+id: T8
+domain: apron
+description: >-
+  A thunderstorm alert at the top level suspends outdoor work for 20 minutes (C8). The
+  scheduler holds every outdoor step that has not started until the alert ends.
+handled_by: planner
+analogue: []  # TODO: lab and warehouse analogues per the plan PDF §7
+instance:
+  target: {kind: turn}
+  alert: {start_offset_s: 2700, duration_s: 1200}
+faults: []
+traps: []

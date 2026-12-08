@@ -129,3 +129,29 @@ def test_duration_bounds() -> None:
     lo, hi = d.bounds()
     assert lo < 600 < hi and 380 < lo < 420 and 880 < hi < 920
     assert DurationSpec(median_s=60).bounds() == (60, 60)
+
+
+def test_assign_units_swaps_units_of_a_shared_step_simultaneously() -> None:
+    """Two loaders on one hold: when the solver swaps them, the shared step names both
+    (regression: renaming span by span made it name the same loader twice)."""
+    from nshtn.core.actions import GroundAction as GA
+    from nshtn.schedule.cpsat import Schedule, ScheduleSpec, SpanSpec, assign_units
+
+    actions = {
+        0: GA("position_unit", ("L1", "V", "D", "S")),
+        1: GA("position_unit", ("L2", "V", "D", "S")),
+        2: GA("load2", ("V", "L1", "L2")),
+        3: GA("release_unit", ("L1", "V")),
+        4: GA("release_unit", ("L2", "V")),
+    }
+    spans = (
+        SpanSpec(id="a", group="V", location="S", first=0, last=3, steps=(0, 2, 3), unit="L1", candidates=("L1", "L2")),
+        SpanSpec(id="b", group="V", location="S", first=1, last=4, steps=(1, 2, 4), unit="L2", candidates=("L1", "L2")),
+    )
+    spec = ScheduleSpec(steps=tuple(actions), durations=dict.fromkeys(actions, 1), edges=(), spans=spans)
+    schedule = Schedule(
+        status="OPTIMAL", start=dict.fromkeys(actions, 0), end=dict.fromkeys(actions, 1), unit_of={"a": "L2", "b": "L1"}
+    )
+    out = assign_units(actions, spec, schedule)
+    assert out[2] == GA("load2", ("V", "L2", "L1"))
+    assert out[0].args[0] == "L2" and out[4].args[0] == "L1"

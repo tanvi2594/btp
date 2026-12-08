@@ -48,6 +48,7 @@ class Rule:
     shield: bool = False  # used for RL-2 action masks
     temporal: bool = False  # skipped when planning with temporal=False (ladder rung 3)
     description: str = ""
+    reads: tuple[str, ...] = ()  # predicates the rule looks at (relevance for repair search)
 
     def __call__(self, state: State, action: GroundAction | None, ctx: RuleContext) -> RuleResult:
         message = self.fn(state, action, ctx)
@@ -70,11 +71,12 @@ class RuleRegistry:
         checks: tuple[int, ...] = (),
         shield: bool = False,
         temporal: bool = False,
+        reads: tuple[str, ...] = (),
     ) -> Callable[[RuleFn], Rule]:
         def register(fn: RuleFn) -> Rule:
             if rule_id in self._rules:
                 raise ValueError(f"{self.domain}: rule {rule_id} registered twice")
-            entry = Rule(rule_id, fn, checks, shield, temporal, (fn.__doc__ or "").strip())
+            entry = Rule(rule_id, fn, checks, shield, temporal, (fn.__doc__ or "").strip(), reads)
             self._rules[rule_id] = entry
             return entry
 

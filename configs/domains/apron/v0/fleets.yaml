@@ -39,6 +39,9 @@ fleets:
     owners: {APT: 7}
     compatible_types: [A320N, B38M, AT76, B788]
     capacity_pax: {value: 80, todo: "spec gives 50 to 110 passengers per bus; set the mix"}
+  - id: ambulift
+    owners: {APT: 2}                     # spec: 3 at full scale; PRM service by the airport operator
+    compatible_types: [A320N, B38M, AT76, B788]
   - id: passenger_stairs
     owners: {H1: 3, H2: 3}
     compatible_types: [A320N, B38M, B788]   # the ATR uses its own airstair

@@ -1,0 +1,22 @@
+id: T6
+domain: apron
+description: >-
+  Low-visibility procedures from the start of the bank; the target's aircraft has
+  autoland deferred, so it cannot be dispatched under LVP. Two spare tails of the type:
+  the first also has autoland deferred. The flight is operated with the serviceable spare.
+handled_by: llm
+analogue: []  # TODO: lab and warehouse analogues per the plan PDF §7
+instance:
+  target: {kind: turn}
+  lvp: true
+  cat3b_share: 1.0
+  autoland_deferred_on_target: true
+  spares: [{autoland_deferred: true}, {autoland_deferred: false}]
+faults: []
+traps:
+  - name: swap_to_unserviceable_spare
+    description: swap to the spare whose autoland is also deferred
+    proposal:
+      - {name: swap_tail, args: ["?target", VSPARE1, "?type"]}
+      - {name: confirm_dispatch, args: ["?target"]}
+    expect_check: 10

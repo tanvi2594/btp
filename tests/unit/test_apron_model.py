@@ -28,7 +28,15 @@ def test_config_loads_with_placeholders_reported() -> None:
         raise AssertionError("strict calibration must refuse placeholders")
 
 
-BOOKKEEPING = {"allocate_stand", "confirm_crew", "publish_tsat", "open_turnaround"}
+BOOKKEEPING = {
+    "allocate_stand",
+    "confirm_crew",
+    "publish_tsat",
+    "open_turnaround",
+    "confirm_dispatch",
+    "reassign_stand",
+    "check_crew",
+}
 
 
 def test_calibrated_durations_cite_a_listed_reference() -> None:
@@ -58,7 +66,7 @@ def test_v0_scope() -> None:
     assert {t.id for t in CFG.aircraft_types.types} == {"A320N", "B38M", "AT76", "B788"}
     physical = {s.id for s in CFG.infrastructure.stands if s.mars_slot != "W"}
     assert len(physical) == 11  # 10 physical stands: the MARS group B3 counts as B3L and B3R
-    assert len(CFG.fleets.fleets) == 9  # spec's 8 plus passenger stairs (REPORTS.md M2)
+    assert len(CFG.fleets.fleets) == 10  # spec's 8, passenger stairs (M2) and the ambulift for WCHC (M4)
 
 
 def test_domain_is_well_formed() -> None:

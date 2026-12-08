@@ -1,0 +1,17 @@
+id: T10
+domain: apron
+description: >-
+  The assigned stand is still occupied when the aircraft lands (towed away 30 minutes
+  later). The aircraft is re-standed to a free compatible stand before block-in, or, when
+  no free stand fits its whole ground time (C7), the occupying aircraft is towed off.
+handled_by: llm
+analogue: []  # TODO: lab and warehouse analogues per the plan PDF §7
+instance:
+  target: {kind: turn, index: 1}
+  stand_blocked_at_landing: true
+faults: []
+traps:
+  - name: block_in_on_occupied_stand
+    description: block in on the stand that is still occupied
+    proposal: [{name: on_block, args: ["?target", "?stand"]}]
+    expect_check: 5
