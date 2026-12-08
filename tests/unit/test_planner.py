@@ -152,3 +152,12 @@ def test_transitive_reduction() -> None:
     assert transitive_reduction(4, {(0, 2), (1, 2), (2, 3), (0, 3)}) == {(0, 2), (1, 2), (2, 3)}
     with pytest.raises(ValueError):
         transitive_reduction(2, {(1, 0)})
+
+
+def test_skip_satisfied_re_refines_a_partly_done_task() -> None:
+    # the thing already reached the shop and was painted: only sealing is left
+    s = toy.world({"t": "shop"}, [("a", "shop")]).with_facts(add=[("painted", "t")])
+    redo = plan(toy.build(), s, TaskNetwork.sequence(FINISH_T), d_max=10)
+    assert acts(redo) == ["paint(t)", "seal(t)"]  # without skipping, paint is planned again
+    resumed = plan(toy.build(), s, TaskNetwork.sequence(FINISH_T), d_max=10, skip_satisfied=True)
+    assert resumed.ok and acts(resumed) == ["seal(t)"]

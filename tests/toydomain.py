@@ -110,3 +110,41 @@ def world(things: dict[str, str], roads: list[tuple[str, str]], **fluents: int) 
     objects = {p: "place" for p in places} | {t: "thing" for t in things}
     facts = [("at", t, p) for t, p in things.items()] + [("road", a, b) for a, b in roads]
     return State.build(objects, facts, {(k,): v for k, v in fluents.items()})
+
+
+# ---- repair variant: no free tow; a winch works only at tow points --------------------
+
+REPAIR_PREDICATES = [*PREDICATES, Predicate("tow_point", ("place",), Role.RESOURCE)]
+THING_FROM_TO = (("?t", "thing"), ("?a", "place"), ("?b", "place"))
+REPAIR_ACTIONS = [
+    *(a for a in ACTIONS if a.name != "tow"),
+    ActionSchema(
+        "winch",
+        THING_FROM_TO,
+        pre=(pos("at", "?t", "?a"), pos("tow_point", "?a")),
+        add=(("at", "?t", "?b"),),
+        delete=(("at", "?t", "?a"),),
+        repair_only=True,
+        description="Winch a thing from a tow point to any place.",
+    ),
+    ActionSchema(  # undoes protected work (check 7)
+        "unseal", (("?t", "thing"),), pre=(pos("sealed", "?t"),), delete=(("sealed", "?t"),), repair_only=True
+    ),
+    ActionSchema(  # burns the clock: later sealing misses its deadline (check 10)
+        "dawdle",
+        (("?t", "thing"),),
+        pre=(pos("at", "?t", "shop"),),
+        add=(("at", "?t", "shop"),),
+        num_effects=(NumEffect(("clock",), "inc", 1000),),
+        repair_only=True,
+    ),
+    ActionSchema(  # takes long: the temporal check (check 8) rejects any repair using it
+        "wait", (("?t", "thing"),), pre=(pos("at", "?t", "shop"),), add=(("painted", "?t"),), repair_only=True
+    ),
+]
+
+
+def build_repair(deadline: int = 100) -> Domain:
+    return Domain(
+        "toy_repair", TYPES, REPAIR_PREDICATES, REPAIR_ACTIONS, TASKS, METHODS, RULES, params={"deadline": deadline}
+    )

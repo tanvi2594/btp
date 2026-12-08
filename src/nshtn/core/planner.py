@@ -277,6 +277,16 @@ def _bindings(domain: Domain, state: State, method: Method, task_args: tuple[str
         yield {**base, **dict(zip((v for v, _ in free), combo, strict=True))}
 
 
+def _no_effect(domain: Domain, state: State, action: GroundAction) -> bool:
+    """True if applying ``action`` would change no fact and no ledger entry."""
+    ga = domain.ground(action)
+    return (
+        all(a in state.facts for a in ga.add)
+        and not any(a in state.facts for a in ga.effective_delete)
+        and all(e in state.ledger for e in ga.ledger_add)
+    )
+
+
 def _check_method(
     domain: Domain, state: State, method: Method, binding: Binding, temporal: bool
 ) -> tuple[Literal | None, RuleResult | None]:
@@ -300,8 +310,10 @@ class _Planner:
         temporal: bool,
         use_learned: bool,
         node_budget: int | None,
+        skip_satisfied: bool = False,
     ) -> None:
         self.domain = domain
+        self.skip_satisfied = skip_satisfied
         self.d_max = d_max
         self.fixed = {f.task_id: f for f in fixed}
         self.assume_gaps = assume_gaps
@@ -373,6 +385,8 @@ class _Planner:
     def _expand(self, ss: _SearchState, node: _Node, stack: list[_Frame]) -> _SearchState | None:
         domain = self.domain
         if node.task is None:  # primitive action
+            if self.skip_satisfied and _no_effect(domain, ss.state, GroundAction(node.name, node.args)):
+                return _skip(ss, node)  # already done: re-refining a partly executed task
             app = domain.applicable(ss.state, GroundAction(node.name, node.args), temporal=self.temporal)
             if app.ok:
                 return _execute(ss, node, domain.apply(ss.state, GroundAction(node.name, node.args)))
@@ -559,9 +573,14 @@ def plan(
     temporal: bool = True,
     use_learned: bool = True,
     node_budget: int | None = None,
+    skip_satisfied: bool = False,
 ) -> PlanResult:
-    """Refine ``network`` from ``state``. See the module docstring."""
+    """Refine ``network`` from ``state``. See the module docstring.
+
+    ``skip_satisfied`` treats an action whose effects all already hold as done (no
+    step, preconditions not checked). It is for re-refining a partly executed task
+    from the state execution reached; normal planning leaves it off."""
     if d_max < 1:
         raise ValueError("d_max must be at least 1")
-    planner = _Planner(domain, d_max, fixed, assume_gaps, temporal, use_learned, node_budget)
+    planner = _Planner(domain, d_max, fixed, assume_gaps, temporal, use_learned, node_budget, skip_satisfied)
     return planner.run(_initial(network, state, domain))
