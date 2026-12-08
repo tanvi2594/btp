@@ -363,6 +363,14 @@ The LLM is connected as the last rung:
 - `nshtn/llm/prompt.py`: a local prompt with the gap task, its goal, the failure certificate, up to 20 relevant actions, the gap's facts without other aircraft, and the earlier rejections.
 - `repair/proposers/llm.py`: the LLM proposer, which refuses to run without a ladder-exhausted certificate.
 
-Model `openai/gpt-oss-120b`, temperature 0.2, JSON mode. The key comes from `GROQ_API_KEY` or a git-ignored `.env` and is never logged. Groq's limit of 8,000 tokens per minute on this key means one worker. Refused calls are retried after the wait Groq asks for. A request that is too large has its answer budget shrunk (PLAN.md A30). The results of the first live run are in the project report (`docs/PROJECT_REPORT.md` §7).
+Model `openai/gpt-oss-120b`, temperature 0.2, JSON mode. The key comes from `GROQ_API_KEY` or a git-ignored `.env` and is never logged. Groq's limit of 8,000 tokens per minute on this key means one worker. Refused calls are retried after the wait Groq asks for. A request that is too large has its answer budget shrunk (PLAN.md A30). **First live run** (seeds 0–4, 50 episodes; `runs/llm_trial_T1-T5.jsonl`, `runs/llm_trial_T6-T10_20b.jsonl`):
+
+- 38 of 50 completed and 12 stopped safely; no unsafe repair was admitted.
+- 12 of 50 method gaps (24%) reached the LLM, in 63 calls.
+- Outcomes match the reference oracle in 45 of 50 instances; all five differences are T6.
+- gpt-oss-120b repaired all five T5 gaps with the correct MEL procedure. Its first answer was the waive trap twice; check 7 caught it, and the corrected answer was admitted.
+- gpt-oss-20b, used for T6–T10 because the 120b daily token limit was spent (A31), never found the T6 tail swap in 40 calls, so all five T6 episodes stopped safely. All 40 answers were rejected: 18 by check 1 (invalid JSON or no actions), the rest mostly by check 10.
+
+Full table and discussion: `docs/results/llm_trial.md`, `docs/PROJECT_REPORT.md` §7.
 
 Tests: **257 pass** (192 unit and property, 65 integration; `ruff` and `mypy` clean). `tests/unit/test_llm.py` covers the certificate gate, the prompt's locality and size, an LLM answer going through the validator (the waive trap caught by check 7), key handling, and the request-too-large fit.

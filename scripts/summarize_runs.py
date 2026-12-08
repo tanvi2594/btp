@@ -101,7 +101,7 @@ def llm(rows: list[dict[str, Any]]) -> str:
         by[r["family"]].append(r)
     out = [
         "| Family | Model | Episodes | Completed | Stopped safely | Error | Gaps | Gaps reaching the LLM | LLM calls"
-        " | Admitted from the LLM | Rejections of LLM proposals (by check) |",
+        " | Admitted from the LLM | Rejections at those gaps, by check (LLM and search) |",
         "|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     tot: Counter[str] = Counter()

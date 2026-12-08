@@ -1,0 +1,570 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Project report</title><style>
+@page { size: A4; margin: 18mm 16mm 18mm 16mm; }
+body { font-family: "Segoe UI", Arial, sans-serif; font-size: 10.2pt; line-height: 1.45; color: #1b1f24; }
+h1 { font-size: 21pt; margin: 0 0 4pt; color: #0b3d5c; }
+h2 { font-size: 15pt; margin: 18pt 0 6pt; color: #0b3d5c; border-bottom: 1.5px solid #c9d6e0; padding-bottom: 3pt; }
+h3 { font-size: 12pt; margin: 14pt 0 4pt; color: #12507a; }
+h4 { font-size: 10.8pt; margin: 10pt 0 3pt; }
+p { margin: 4pt 0 6pt; }
+ul, ol { margin: 3pt 0 6pt 16pt; padding: 0; }
+li { margin: 1.5pt 0; }
+code { font-family: Consolas, monospace; font-size: 9pt; background: #f1f4f7; padding: 0 2px; border-radius: 2px; }
+pre { font-family: Consolas, monospace; font-size: 8.2pt; background: #f5f7f9; border: 1px solid #dde3e8;
+      padding: 7pt; white-space: pre; overflow: hidden; page-break-inside: avoid; line-height: 1.3; }
+table { border-collapse: collapse; width: 100%; margin: 6pt 0 10pt; font-size: 9pt; page-break-inside: auto; }
+th, td { border: 1px solid #ccd6de; padding: 3pt 5pt; vertical-align: top; text-align: left; }
+th { background: #e8eff5; }
+tr { page-break-inside: avoid; }
+.cover { margin: 40mm 0 0; }
+.cover .sub { font-size: 12.5pt; color: #34495e; margin-top: 6pt; }
+.cover .meta { margin-top: 26pt; font-size: 10pt; color: #445; }
+.break { page-break-before: always; }
+</style></head><body><div class="cover"><h1>Adaptive Neuro-Symbolic HTN Planning with LLM-Guided Local Repair</h1><div class="sub">Domain C (hub apron turnaround) and the v3 repair pipeline</div><div class="meta">B.Tech project, IIT Delhi<br>Milestones M0 to M4<br>Generated 08 December 2026 from commit <code>2c6741b</code></div></div><div class="break"></div><p><em>Project I16 (MCD411 and its continuation), Department of Mechanical Engineering, IIT Delhi. Suhani Bansal (2023ME20411) and Tanvi Nagar (2023ME20717); supervisor Prof. Shaurya Shriyam. Status report of 8 December 2026: the whole project to date, from the first prototype to the final-phase implementation.</em></p>
+<h2>1. In plain terms</h2>
+<p><strong>The problem.</strong> Plans are written for the world as it was expected to be. A laboratory plans a shift around instruments that work; an airport plans an aircraft's turnaround around a fuel truck that starts and a passenger bridge that docks. When something breaks, the plan has nothing to say. A <em>hierarchical task network</em> (HTN) planner encodes how experts do the work as recipes ("methods"); it is reliable and explainable, but when no recipe fits the situation it is stuck. A <em>large language model</em> (LLM) knows many workarounds but plans unreliably and cannot check itself.</p>
+<p><strong>The idea.</strong> Keep planning symbolic. Ask the LLM only when execution reveals a task that no recipe can do, ask it only about that one task, let it propose only 1 to 4 actions from a fixed list, and let a symbolic <strong>validator</strong> decide whether the proposal may enter the plan. If nothing safe exists, <strong>stop safely</strong> and say why. Store accepted repairs as new recipes so the same failure no longer needs the LLM.</p>
+<p><strong>What has been built, in four versions.</strong></p>
+<ol>
+<li>A small chemistry prototype that reproduced HTN mechanics.
+</li>
+<li>The mid-term system: the plan-execute-repair-validate loop on a synthetic COVID-19 laboratory (10 samples, 7 scenarios, a 7-check validator).
+</li>
+<li>The end-term system: a realistic RT-PCR laboratory (21 tasks, 39 methods, 58 actions, 24 specimens per instance, about 10^42 possible observation outcomes per shift), an 8-check validator that also protects completed work, reuse of accepted repairs, escalation and safe stop, and 19 disruption families all verified. Designs for a warehouse, an airport apron and a revised pipeline ("v3").
+</li>
+<li><strong>The final-phase system (this repository):</strong> the airport apron (Domain C) and the v3 pipeline built for real, in which the LLM is a <em>certified last resort</em>: a problem first goes through other recipes, rescheduling and a bounded search; only when all of these fail, and a "failure certificate" proves it, is the LLM asked. Every proposal faces <strong>10 checks</strong>, including "the schedule still meets the departure deadlines" and "the rest of the plan still works". The LLM is now connected (Groq, open-weight models).
+</li></ol>
+<p><strong>What the numbers say so far.</strong></p>
+<ul>
+<li><strong>Calibration.</strong> The airport domain is calibrated against Airbus and Boeing turn-round charts.
+</li>
+<li><strong>Disruption tests (§6).</strong> Ten disruption scenarios ran on 20 generated mornings each. The repair loop, with a perfect "oracle" as its last resort, completed 125 of 200 mornings, and 77% of those the generator can fly at all. Every other morning stopped safely with a reason; none crashed or accepted an unsafe fix.
+</li>
+<li><strong>Search does most of the work.</strong> Bounded search made 127 of the 167 repairs.
+</li>
+<li><strong>Traps.</strong> Every "trap" fix that is really wrong was rejected by the validator.
+</li>
+<li><strong>Live LLM run (§7).</strong> With a real LLM as the last resort, only 24% of the problems reached it. The larger open model (gpt-oss-120b) found the correct maintenance procedure every time it was asked; twice it first tried a forbidden shortcut, which the validator rejected. The smaller model (gpt-oss-20b) never found the fix for the hardest scenario, and the validator rejected all 40 of its answers there, so those mornings stopped safely instead.
+</li></ul>
+<h2>2. Project timeline and versions</h2>
+<table><thead><tr><th>Version</th><th>When</th><th>Benchmark</th><th>Validator</th><th>LLM</th><th>Key result</th></tr></thead><tbody><tr><td>v0 prototype</td><td>Aug 2026</td><td>Small chemistry domain</td><td>–</td><td>–</td><td>HTN mechanics reproduced</td></tr><tr><td>v1 mid-term</td><td>Sep 2026</td><td>Synthetic COVID-19 lab: 10 fixed samples, 10 abstract tests, 7 deterministic scenarios</td><td>7 checks</td><td>Llama 3.3 70B (Groq) chooses an encoded alternative</td><td>Loop works end to end</td></tr><tr><td>v2 end-term</td><td>Nov 2026</td><td>RT-PCR laboratory v1: 24 generated specimens, 21 compound tasks, 39 methods, 58 actions</td><td>8 checks (preservation of completed work added)</td><td>Llama 3.3 70B fills method gaps only</td><td>19 families verified on 20 instances each: 17 completed, L8 and L18 stopped safely as designed</td></tr><tr><td><strong>v3 final phase</strong></td><td>Nov–Dec 2026 (this repository)</td><td>Hub apron, morning bank (Domain C v0); warehouse stub (Domain B)</td><td><strong>10 checks</strong> (deadlines and whole-plan feasibility in the loop)</td><td>Certified last resort; gpt-oss-120b via Groq</td><td>M0–M4 milestones; T1–T10 gate; first live LLM run</td></tr></tbody></table>
+<p>The laboratory (v1, v2) code predates this repository and is not part of it; the plan rebuilds the laboratory on the new core as milestone ML (after M7). Milestone commits of the final phase are listed in the Versions section.</p>
+<h2>3. The end-term work (summary of the attached report)</h2>
+<p>The full end-term report is appended to this document. Its main contents:</p>
+<ul>
+<li><strong>Problem and hypotheses.</strong> A method gap (no method applicable, a repair list exists) is repaired by 1 to 4 actions from the task's repair list, admitted only if the ordered checks pass, with guarantees G1 (every executed action applicable), G2 (no completed work undone) and G3 (the rest still plannable). Five core hypotheses (H1 completes more than replanning and fallbacks; H2 validation prevents unsafe actions; H3 local repair is more stable; H4 reuse reduces LLM calls; H5 where search can also find a repair, the LLM's advantage is cost and time), plus H6–H9 for retrieval, training, transfer and shielded dispatch.
+</li>
+<li><strong>Literature.</strong> 50 works in the main review and 40 recent journal articles; three reference pipelines (LLM-Modulo, ChatHTN, HVR) and the research gaps: no HTN repair that generates a missing decomposition at execution time with protection of completed work, an explicit admission boundary, and a measure of how often the LLM is really needed.
+</li>
+<li><strong>Laboratory v1, measured</strong> over 100 undisturbed instances: 230 actions per shift (195–275), 70 observations, about 10^42 outcome combinations, 11 replans forced by observations, 100 distinct action sequences in 100 runs, 10 h simulated shift.
+</li>
+<li><strong>19 disruption families</strong> (L0–L18): 5 handled by the planner, 12 needing a repair no method provides, 2 with no safe repair. Verified with an exhaustive reference proposer on 20 instances each; a fault-injection proposer showed no mistake type passes the validator. A full shift (L7) showed a repair being learned and reused for later batches.
+</li>
+<li><strong>Designs</strong> for the final phase: laboratory v2 (five lanes, L19–L24), the warehouse (Domain B, W0–W11, rules R1–R5), the airport apron (Domain C, T0–T44, rules C1–C25) and pipeline v3 (failure certificate, symbolic ladder, 10 checks, three retrievers, reinforcement learning, local models).
+</li></ul>
+<h2>4. The final phase: how the system works</h2>
+<pre>           bank instance (seeded generator, YAML config)
+                         |
+                         v
+   HTN planner --&gt; partial-order plan --&gt; CP-SAT schedule (units, times, A-CDM)
+                                                |
+                                                v
+                         SimPy engine: truth vs belief, hidden values,
+                         stochastic durations, unit failures, scripted events
+                                                | pauses on a problem
+                                                v
+   monitor -- timing deviation -----------------&gt; reschedule (never the LLM)
+      |-- lookahead finds a step certain to fail
+      |-- an action or a unit failed
+      v
+   re-refine the aircraft&#x27;s turnaround with the library (encoded alternative / new branch)
+      | fails
+      v
+   locate the gap (the first task no recipe can do)  --&gt;  LADDER
+        1 planner   2 learned recipes   3 reschedule (if only timing)   4 bounded search
+        then, with a failure certificate: proposer (LLM; the reference oracle for the gate),
+        4 attempts per level, 3 levels (task, parent, grandparent), else SAFE STOP
+                         | every candidate
+                         v
+   VALIDATOR: 1 format, 2 right task, 3 known actions, 4 rules in the gap state,
+              5 executable in order, 6 reaches the task&#x27;s goal, 7 undoes no completed
+              work or record, 8 the schedule still meets deadlines, 9 (off until M10:
+              cites procedures), 10 the rest of the plan still works
+                         | admitted
+                         v
+   splice the repair into the running plan, reschedule, resume</pre>
+<p>Main design choices (all in <code>PLAN.md</code> §4, decisions A1–A28, with the alternatives considered):</p>
+<ul>
+<li><strong>Repair scope is one aircraft visit</strong> (its turnaround task). Bank-level work is kept as it is.
+</li>
+<li><strong>Unit choice belongs to the scheduler.</strong> The planner names a vehicle as a placeholder; CP-SAT chooses and sequences the real one. Checks ignore where a vehicle is right now and look only at changes in the world.
+</li>
+<li><strong>Every number is configuration.</strong> Numbers the specification does not give are <code>{value, todo}</code> placeholders, counted by the loader.
+</li>
+<li><strong>Determinism.</strong> The same seed and configuration give the same trace hash (CP-SAT with one worker, a fixed seed and a deterministic time limit). LLM answers are the one stochastic source; they are logged in full.
+</li>
+<li><strong>The LLM is reached only with a certificate</strong>, and every episode counts LLM calls, so the share of gaps that need the LLM is a measured result.
+</li></ul>
+<h2>5. Final-phase milestones</h2>
+<table><thead><tr><th>Milestone</th><th>What it delivered</th><th>Tests at the end</th><th>Commit</th></tr></thead><tbody><tr><td>M0</td><td><code>PLAN.md</code>: design, milestones, decisions (airport first, laboratory rebuild later)</td><td>–</td><td><code>3709720</code>, <code>3478937</code></td></tr><tr><td>M1</td><td>Core: state with roles and ledger, actions, tasks, methods, rules registry, partial-order HTN planner with failure diagnosis, STRIPS regression; warehouse stub as test domain</td><td>69</td><td><code>f7a9dc9</code></td></tr><tr><td>M2</td><td>Apron v0: 10 stands, 4 aircraft types, 9 fleets, rules C1–C10, 50 actions, 24 tasks, 57 methods, seeded bank generator</td><td>167</td><td><code>3e7ef09</code>, <code>0596735</code></td></tr><tr><td>M3</td><td>CP-SAT scheduler, STNU dynamic-controllability check, SimPy simulator with hidden truth, timing-deviation path</td><td>209</td><td><code>8188ec2</code></td></tr><tr><td>M3.1</td><td>Durations calibrated from Airbus A320, Boeing 737-8 and 787-8 airport planning documents and EUROCONTROL turnaround data</td><td>215</td><td><code>b94b232</code></td></tr><tr><td>M4</td><td>Validator (10 checks), monitor, ladder, search, proposers, certificate, controller; families T1–T10 with traps; LLM client and proposer (Groq)</td><td>257</td><td><code>49bffda</code> and <code>M4</code></td></tr></tbody></table>
+<p>Domain C as designed in the end-term report versus v0 as built (the end-term report's risk plan: "ten stands and four aircraft types first, then scaling"):</p>
+<table><thead><tr><th>Element</th><th>End-term design</th><th>v0 built</th></tr></thead><tbody><tr><td>Stands</td><td>20 (10 contact, 10 remote), 2 MARS positions</td><td>10 physical (one MARS pair)</td></tr><tr><td>Aircraft types</td><td>A320neo, A321neo, B737-8, ATR 72-600, B787-8, A350-900</td><td>A320neo, B737-8, ATR 72-600, B787-8</td></tr><tr><td>Fleets</td><td>14, about 150 units</td><td>10 (with stairs and ambulifts), about 60 units</td></tr><tr><td>Rules</td><td>C1–C25</td><td>C1–C10 (C11–C25 in M7)</td></tr><tr><td>Families</td><td>T0–T44</td><td>T0–T10 (T11–T19 in M7)</td></tr><tr><td>Calibration</td><td>turn-round charts, EUROCONTROL</td><td>done for durations and turn times (M3.1)</td></tr></tbody></table>
+<h2>6. Results: the ten disruption families (M4 gate)</h2>
+<p><strong>Set-up.</strong> Each family is a scripted disruption on one target aircraft of a generated morning bank: a failed bridge, a fuel truck that stops at 60%, an open defect found at the transit check, and so on. The <strong>reference proposer</strong> sits on the last rung. It is an oracle that searches the whole action library with a large budget, and it proves that a family can be solved; it is not the method under test. Each family ran on 20 seeded instances (200 episodes). At every gap the family's "trap" (a tempting but wrong fix) was also put to the validator, to see whether the check it was written for rejects it.</p>
+<table><thead><tr><th>Family</th><th>Episodes</th><th>Completed</th><th>of which with C10-failed flights</th><th>Stopped safely</th><th>No target</th><th>Error</th><th>Repairs by rung</th><th>Proposer calls</th><th>Traps hit / bound</th></tr></thead><tbody><tr><td>T1</td><td>20</td><td>12</td><td>0</td><td>6</td><td>2</td><td>0</td><td>search 21, new_branch 20, none 3, safe_stop 2</td><td>6</td><td>24 / 24</td></tr><tr><td>T2</td><td>20</td><td>11</td><td>0</td><td>7</td><td>2</td><td>0</td><td>new_branch 37, search 4, none 3, safe_stop 3</td><td>6</td><td>0 / 0</td></tr><tr><td>T3</td><td>20</td><td>13</td><td>0</td><td>7</td><td>0</td><td>0</td><td>new_branch 20, search 17, safe_stop 4, none 2</td><td>16</td><td>38 / 38</td></tr><tr><td>T4</td><td>20</td><td>13</td><td>1</td><td>7</td><td>0</td><td>0</td><td>new_branch 20, search 16, safe_stop 3, none 3, proposer 3</td><td>23</td><td>22 / 22</td></tr><tr><td>T5</td><td>20</td><td>14</td><td>0</td><td>6</td><td>0</td><td>0</td><td>new_branch 20, proposer 18, safe_stop 4, none 1</td><td>23</td><td>19 / 19</td></tr><tr><td>T6</td><td>20</td><td>12</td><td>1</td><td>7</td><td>1</td><td>0</td><td>proposer 18, safe_stop 5, new_branch 2, none 2</td><td>24</td><td>19 / 20</td></tr><tr><td>T7</td><td>20</td><td>12</td><td>0</td><td>7</td><td>1</td><td>0</td><td>new_branch 18, search 17, safe_stop 6, proposer 1</td><td>1</td><td>0 / 18</td></tr><tr><td>T8</td><td>20</td><td>13</td><td>1</td><td>7</td><td>0</td><td>0</td><td>new_branch 20, safe_stop 6</td><td>0</td><td>0 / 0</td></tr><tr><td>T9</td><td>20</td><td>11</td><td>0</td><td>7</td><td>2</td><td>0</td><td>search 34, new_branch 20, none 4, safe_stop 2</td><td>11</td><td>13 / 13</td></tr><tr><td>T10</td><td>20</td><td>14</td><td>0</td><td>6</td><td>0</td><td>0</td><td>new_branch 20, search 18, safe_stop 5</td><td>0</td><td>18 / 18</td></tr><tr><td><strong>All</strong></td><td>200</td><td><strong>125</strong></td><td>3</td><td>67</td><td>8</td><td>0</td><td></td><td></td><td>153 / 172</td></tr></tbody></table>
+<p>Why the other episodes ended:</p>
+<table><thead><tr><th>Reason</th><th>Episodes</th></tr></thead><tbody><tr><td>timing rule still broken after rescheduling</td><td>40</td></tr><tr><td>no admissible repair at block_in (another aircraft)</td><td>9</td></tr><tr><td>repair limit reached</td><td>9</td></tr><tr><td>no admissible repair at fuel (target)</td><td>3</td></tr><tr><td>no admissible repair at load_bags (target)</td><td>3</td></tr><tr><td>no admissible repair at transit (target)</td><td>1</td></tr><tr><td>no admissible repair at dispatch_check (target)</td><td>1</td></tr><tr><td>no admissible repair at departure (target)</td><td>1</td></tr></tbody></table>
+<p>Episode wall time: median 79 s, max 3152 s.</p>
+<p><strong>How to read it.</strong></p>
+<ul>
+<li><strong>The gate is not fully met.</strong> 125 of 200 episodes completed; the other 67 <strong>stopped safely</strong> with a reason, and none crashed. No episode finished by accepting an unsafe repair.
+</li>
+<li><strong>Three instances fail with no disruption at all.</strong> Seeds 12, 15 and 17 stop in every family and also stop in the undisturbed bank: their generated timetable cannot be flown in v0 (a remote-stand pushback outside its timing window, a stand conflict). Those 30 stops belong to the bank generator, not to repair. Without them and the 8 instances with no matching target aircraft, <strong>125 of 162 episodes complete (77%)</strong>.
+</li>
+<li><strong>The remaining 37 stops</strong> are of two kinds:
+<ul>
+<li>21: a timing rule is still broken after rescheduling, because the disruption's delay pushes some departure out of its window.
+</li>
+<li>16: no admissible repair. Most of these are at a <em>later</em> aircraft that needs a vehicle the disrupted one is still holding (a limit of replanning one aircraft at a time).
+</li></ul>
+</li>
+<li><strong>Where repairs came from.</strong> 167 gaps were repaired: <strong>127 by bounded search</strong> and 40 by the proposer. The proposer was needed only in the families designed for it: T5 (open defect: maintenance, deferral, release) and T6 (swap to the serviceable spare tail). It was also needed 3 times in T4 and once in T7. The planner's own alternative recipes handled T2 (APU instead of ground power) and T8 (work waits for the storm alert to clear) with no repair at all.
+</li>
+<li><strong>Traps.</strong> Every trap whose premise holds in the model was rejected: 153 by the intended check and 1 by an earlier one (check 6: the wrong spare does not even depart). The T7 trap (call a crew from home) was admitted 18 times, and correctly so. In v0 the late inbound is known about 1.8 hours before the departure deadline, so a 90-minute call-out still makes it. The validator was right; the trap assumed the delay would be learned later, and the spec does not say when. This is recorded as a TODO rather than invented.
+</li></ul>
+<p>In plain words: under the reference proposer, the repair loop finds safe fixes for about three out of four disrupted mornings that the generator can fly at all, and stops safely with a reason on the rest. Bounded search, not the oracle, does most of the work. The validator rejects every wrong fix that really is wrong.</p>
+<h2>7. Results: the live LLM run</h2>
+<p><strong>Set-up.</strong> The same ten families on seeds 0–4 (50 episodes), with the reference oracle replaced by a real LLM on the last rung, through Groq.</p>
+<ul>
+<li><strong>Models.</strong> T1–T5 used <code>openai/gpt-oss-120b</code>. That model's daily allowance on the key (200,000 tokens; one repair call costs about 6,000) was spent after T5, so T6–T10 were run on the smaller <code>openai/gpt-oss-20b</code>, which has its own allowance on the same key (decision A31). The table gives the model on each row.
+</li>
+<li><strong>What the LLM sees.</strong> Only the gap: the task and its goal, the failure certificate, up to 20 relevant actions, the facts of that aircraft, and the reasons for earlier rejections.
+</li>
+<li><strong>What it must return.</strong> A JSON list of 1–4 actions, which faces the same 10 checks as every other repair.
+</li></ul>
+<table><thead><tr><th>Family</th><th>Model</th><th>Episodes</th><th>Completed</th><th>Stopped safely</th><th>Error</th><th>Gaps</th><th>Gaps reaching the LLM</th><th>LLM calls</th><th>Admitted from the LLM</th><th>Rejections at those gaps, by check (LLM and search)</th></tr></thead><tbody><tr><td>T1</td><td>gpt-oss-120b</td><td>5</td><td>5</td><td>0</td><td>0</td><td>7</td><td>0</td><td>0</td><td>0</td><td>-</td></tr><tr><td>T2</td><td>gpt-oss-120b</td><td>5</td><td>5</td><td>0</td><td>0</td><td>2</td><td>0</td><td>0</td><td>0</td><td>-</td></tr><tr><td>T3</td><td>gpt-oss-120b</td><td>5</td><td>4</td><td>1</td><td>0</td><td>5</td><td>1</td><td>8</td><td>0</td><td>5: 2, 6: 1, 10: 14</td></tr><tr><td>T4</td><td>gpt-oss-120b</td><td>5</td><td>4</td><td>1</td><td>0</td><td>5</td><td>0</td><td>0</td><td>0</td><td>-</td></tr><tr><td>T5</td><td>gpt-oss-120b</td><td>5</td><td>5</td><td>0</td><td>0</td><td>5</td><td>5</td><td>7</td><td>5</td><td>7: 2</td></tr><tr><td>T6</td><td>gpt-oss-20b</td><td>5</td><td>0</td><td>5</td><td>0</td><td>5</td><td>5</td><td>40</td><td>0</td><td>1: 18, 6: 3, 7: 1, 10: 28</td></tr><tr><td>T7</td><td>gpt-oss-20b</td><td>5</td><td>4</td><td>1</td><td>0</td><td>4</td><td>0</td><td>0</td><td>0</td><td>-</td></tr><tr><td>T8</td><td>gpt-oss-20b</td><td>5</td><td>4</td><td>1</td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td><td>-</td></tr><tr><td>T9</td><td>gpt-oss-20b</td><td>5</td><td>4</td><td>1</td><td>0</td><td>12</td><td>1</td><td>8</td><td>0</td><td>1: 2, 5: 4, 10: 10</td></tr><tr><td>T10</td><td>gpt-oss-20b</td><td>5</td><td>3</td><td>2</td><td>0</td><td>5</td><td>0</td><td>0</td><td>0</td><td>-</td></tr><tr><td><strong>All</strong></td><td></td><td>50</td><td><strong>38</strong></td><td></td><td></td><td>50</td><td>12</td><td>63</td><td>5</td><td></td></tr></tbody></table>
+<p>Tokens: 164163 prompt, 42519 completion; LLM time 116 s over 63 calls (1.8 s per call); invalid-JSON answers 16; calls the endpoint refused (rate limits) 0. Share of method gaps that reached the LLM: 12 of 50 (24%).</p>
+<p><strong>What the run shows.</strong></p>
+<ul>
+<li><strong>The LLM is rarely needed.</strong> Only <strong>12 of 50 method gaps (24%)</strong> got past the planner, the learned recipes, rescheduling and bounded search to reach the LLM. The other 76% were solved symbolically, with no LLM call. That share is now a measured quantity, as the design intended.
+</li>
+<li><strong>Same outcomes as the oracle except in T6.</strong> Instance by instance, the LLM run ended the same way as the reference oracle in 45 of 50 cases: the same instances completed and the same ones stopped. The five differences are all T6.
+</li>
+<li><strong>gpt-oss-120b on T5 (an open aircraft defect found at the transit check):</strong> all 5 gaps were repaired with the correct procedure (maintenance action, deferral under the MEL, technical release), in 7 calls. In 2 of the 5 episodes its <strong>first</strong> answer was the trap, simply waiving the defect. Check 7 rejected it, because it deletes the defect record, and the reason was fed back. The next answer was the correct procedure. This is the intended behaviour: the LLM proposes, the validator decides.
+</li>
+<li><strong>gpt-oss-20b on T6 (low visibility; the aircraft's autoland is out of service; two spare aircraft, one serviceable):</strong> 0 of 5 repaired, in 40 calls. Of its valid answers, 20 of 26 were "confirm the dispatch" alone, ignoring the defect, and it never proposed swapping to the serviceable spare. All 40 answers were rejected: 18 by check 1 (not valid JSON, or no actions), the rest mainly by check 10 (the rest of the plan would fail), a few by check 6 (goal not reached), and one by check 7 (the waive trap). The table's check counts also include candidates the search rung rejected at the same gaps.
+</li></ul>
+<p>Each episode then <strong>stopped safely</strong> with a report. The reference oracle solves the same five instances, so the family is solvable; the smaller model simply did not find the fix. Nothing unsafe entered a plan.</p>
+<ul>
+<li><strong>T3 and T9</strong> each sent one gap to the LLM (8 calls each); nothing was admitted, and those episodes stopped safely, as the oracle's did.
+</li>
+<li><strong>Cost.</strong> 63 calls, 164,163 prompt and 42,519 completion tokens, 1.8 s per call on average (excluding waits for the per-minute limit). 16 answers were not valid JSON (all from the 20B model), and every one was caught by check 1.
+</li></ul>
+<p>In plain words: the larger open model, used only as a last resort, found the right procedure each time it was asked, and when it first tried a shortcut the validator stopped it. The smaller model failed on the hardest family, and the validator stopped every one of its wrong answers, so the system halted safely instead of acting on them. A same-model comparison (all ten families on one model, more seeds), and the comparison with a reasoning-free model and with constrained decoding, are the next step (M5).</p>
+<h2>8. Limitations</h2>
+<ul>
+<li>The apron v0 is a reduced first layer of the designed Domain C; about 100 numbers are still placeholders (listed by the loader), and families T11–T44 are not built yet.
+</li>
+<li>The reference proposer is an oracle that proves a family solvable; it is not a method under test. The live LLM run is small (5 seeds per family), and because of the key's daily token limit it used two models (120B on T1–T5, 20B on T6–T10), so the two halves are not a same-model comparison.
+</li>
+<li>The M4 gate is not fully met (§6). Three generated banks (seeds 12, 15, 17) cannot be flown even undisturbed, so the bank generator needs a feasibility filter or retuned timing. Of the other stops, most are timing windows that rescheduling cannot restore; the rest come from replanning one aircraft at a time while a later aircraft holds a vehicle the earlier one needs.
+</li>
+<li>One trap (T7, home standby crew) is not a trap under v0 timing; when an inbound delay becomes known is not in the spec and is left as a TODO.
+</li>
+<li>The validator's guarantees are relative to the encoded model; all domains are simulations built by the authors.
+</li>
+<li>The laboratory of the end-term report is not yet rebuilt on the new core (milestone ML).
+</li></ul>
+<h2>9. What comes next</h2>
+<table><thead><tr><th>Milestone</th><th>Content</th></tr></thead><tbody><tr><td>M4 follow-up</td><td>Feasibility filter in the bank generator; joint replanning of two aircraft that share a vehicle; a later-known delay for T7 once the timing is specified</td></tr><tr><td>M5 (rest)</td><td>Prompt variants, structured-output ablation (constrained decoding on and off), local vLLM/Ollama endpoint, recorded-response tests</td></tr><tr><td>M6</td><td>Retrieval (relevance closure and reranking, memory of past repairs) and the compiler that turns admitted repairs into learned methods</td></tr><tr><td>M7</td><td>Full-size airport, rules C11–C25, families T11–T19, operational messages, staff, costs</td></tr><tr><td>ML</td><td>Laboratory (Domain A) rebuilt on the same core, families L0–L18</td></tr><tr><td>M8</td><td>Experiment runner and statistics (Wilson intervals, McNemar, Wilcoxon, Holm)</td></tr><tr><td>M9</td><td>RL-1 data and training (SFT, DPO, GRPO)</td></tr><tr><td>M10, M11</td><td>Stretch: procedure grounding (check 9), RL-2 shielded dispatch, historical replay</td></tr></tbody></table>
+<h2>10. How to run</h2>
+<pre>uv sync
+uv run pytest                                   # full suite
+uv run python scripts/apron_families.py --seeds 20 --workers 6          # reference gate
+export GROQ_API_KEY=...                         # never commit it; or put it in a .env file
+uv run python scripts/apron_families.py --proposer llm --seeds 5        # live LLM run
+python scripts/build_report.py                  # this PDF</pre><div class="break"></div><h2>Versions</h2>
+<p>Project <code>nshtn</code> version 0.1.0, repository at commit <code>2c6741b</code>.</p>
+<h3>Commit history</h3>
+<table><thead><tr><th>Commit</th><th>Date</th><th>Message</th></tr></thead><tbody><tr><td><code>2c6741b</code></td><td>2026-12-08</td><td>M4: repair controller, families T1-T10, reference gate, LLM client</td></tr><tr><td><code>49bffda</code></td><td>2026-12-08</td><td>M4 (part 1): validator v3, ladder, search, proposers, certificate</td></tr><tr><td><code>b94b232</code></td><td>2026-12-08</td><td>M3.1: calibrate apron durations from manufacturer turn-round charts</td></tr><tr><td><code>8188ec2</code></td><td>2026-11-05</td><td>M3: CP-SAT scheduler, STNU check, SimPy simulator, timing-deviation path</td></tr><tr><td><code>0596735</code></td><td>2026-11-05</td><td>M2: correct domain and test counts in the report</td></tr><tr><td><code>3e7ef09</code></td><td>2026-11-05</td><td>M2: apron v0</td></tr><tr><td><code>f7a9dc9</code></td><td>2026-11-03</td><td>M1: core interfaces</td></tr><tr><td><code>3478937</code></td><td>2026-11-03</td><td>M0: reorder milestones, airport first, lab rebuild moved to ML</td></tr><tr><td><code>3709720</code></td><td>2026-11-03</td><td>M0: PLAN.md</td></tr></tbody></table>
+<h3>Toolchain</h3>
+<table><thead><tr><th>Package</th><th>Version</th></tr></thead><tbody><tr><td>Python</td><td>3.11.6</td></tr><tr><td>ortools</td><td>9.15.6755</td></tr><tr><td>simpy</td><td>4.1.2</td></tr><tr><td>pydantic</td><td>2.14.2</td></tr><tr><td>numpy</td><td>2.4.6</td></tr><tr><td>pyyaml</td><td>6.0.3</td></tr><tr><td>pytest</td><td>9.2.0</td></tr><tr><td>hypothesis</td><td>6.170.14</td></tr><tr><td>ruff</td><td>0.17.3</td></tr><tr><td>mypy</td><td>2.4.1</td></tr></tbody></table><div class="break"></div><h2>Appendix: milestone reports (REPORTS.md)</h2><h3>M1: core interfaces (3 Nov 2026)</h3>
+<h4>What changed</h4>
+<ul>
+<li><strong>Project.</strong> <code>pyproject.toml</code> (uv, Python 3.11, hatchling), ruff (line length 120), mypy (<code>disallow_untyped_defs</code>, pydantic plugin), pytest with hypothesis. Runtime dependencies so far: pydantic, pyyaml, numpy. Later dependencies arrive with the milestones that need them.
+</li>
+<li><strong><code>nshtn/config.py</code>.</strong> YAML loader into frozen pydantic models. <code>{value, todo}</code> placeholders are resolved, reported with their path, and refused under <code>strict_calibration=True</code>.
+</li>
+<li><strong><code>nshtn/seeding.py</code>.</strong> Named RNG streams from one root seed, via <code>SeedSequence</code> keyed by a sha256 of the name. Adding a stream never shifts the others.
+</li>
+<li><strong><code>nshtn/trace.py</code>.</strong> Episode event log. The trace hash is the sha256 of canonical JSON, excluding each event's <code>volatile</code> part.
+</li>
+<li><strong><code>nshtn/core/</code>:</strong>
+<ul>
+<li><code>state.py</code>: immutable <code>State</code> with typed objects, ground facts, fluents, sim time and a ledger. Also <code>Predicate</code> with role tags and a <code>protected</code> flag.
+</li>
+<li><code>actions.py</code>: declarative <code>ActionSchema</code> with pre, add, del, guards, numeric effects, ledger effects, duration distribution, resource needs, rule ids, owner organisation and observed variables.
+</li>
+<li><code>tasks.py</code>: <code>TaskSchema</code> with a local goal; <code>TaskInstance</code> with an id that stays stable across replans.
+</li>
+<li><code>methods.py</code>: lifted methods with a partially ordered subtask DAG and optional procedural binders.
+</li>
+<li><code>rules.py</code>: per-domain <code>RuleRegistry</code>; each rule is one function carrying its id.
+</li>
+<li><code>domain.py</code>: grounding, argument type checks, applicability (reports the failing literal or rule), learned-method store with <code>fork()</code>, static <code>validate()</code>.
+</li>
+<li><code>planner.py</code>: partial-order refinement with <code>d_max</code>, backtracking, failure diagnosis (task, state, parent chain, methods tried with the failing literal or rule), <code>assume_gaps</code>, <code>fixed</code> repairs, <code>temporal=False</code>, <code>use_learned</code>, <code>node_budget</code>. Plan edges are network order plus causal and threat edges, transitively reduced.
+</li>
+<li><code>regression.py</code>: STRIPS regression with negative literals.
+</li></ul>
+</li>
+<li><strong><code>nshtn/domains/warehouse/</code>.</strong> The Domain B stub, used as the core's test domain. It has 11 predicates, 7 actions, 5 tasks, 8 methods (recursive and binder methods) and rules W1, W3, W5 and W6. The generator is seeded; W0 has a family file.
+</li>
+<li><strong><code>nshtn/sim/linear.py</code>.</strong> A plain plan executor with sampled durations. The SimPy engine replaces it in M3.
+</li>
+<li><strong><code>nshtn/families.py</code>.</strong> <code>FamilySpec</code> and <code>Trap</code> models: handled_by, analogue, and traps with their expected check.
+</li></ul>
+<h4>Tests run</h4>
+<p><code>uv run pytest</code>: <strong>69 passed</strong> in about 6 s. <code>ruff check src tests</code> is clean, and <code>mypy</code> is clean on 22 source files.</p>
+<table><thead><tr><th>File</th><th>What it covers</th></tr></thead><tbody><tr><td><code>unit/test_planner.py</code> (16)</td><td>Backtracking, depth bound, failure diagnosis, inapplicable action naming its parent task, temporal guards, <code>assume_gaps</code>, pinned repairs (applicable and not), learned methods on and off, node budget, partial versus total order, stable duplicate ids, transitive reduction</td></tr><tr><td><code>unit/test_state_domain.py</code>, <code>unit/test_config.py</code>, <code>unit/test_seeding_trace.py</code></td><td>State semantics, domain validation, placeholders and strict mode, stream independence, canonical JSON, volatile exclusion</td></tr><tr><td><code>unit/test_rules.py</code></td><td>Every warehouse rule has a passing and a failing case, enforced by a meta-test over the registry</td></tr><tr><td><code>property/test_regression.py</code> (400 hypothesis examples)</td><td>s ⊨ R(G, plan) <strong>iff</strong> the plan executes from s and reaches G, so regression is the exact weakest precondition</td></tr><tr><td><code>property/test_plan_edges.py</code> (40 examples)</td><td>Every random linearisation consistent with the plan edges executes and reaches the same facts and fluents</td></tr><tr><td><code>integration/test_w0.py</code></td><td>W0 on 20 seeds: every order ships, zero LLM calls. Same seed gives the same trace hash; a different seed gives a different hash. Placeholders are reported and block strict runs.</td></tr></tbody></table>
+<p>The suite runs offline: <code>tests/conftest.py</code> blocks any non-loopback connection.</p>
+<h4>Ambiguities resolved</h4>
+<ol>
+<li><strong>Rule signature.</strong> Rules take <code>(state, GroundAction | None, ctx)</code> and return <code>None</code> or a message. PLAN.md planned <code>GroundedAction</code>. A plain <code>GroundAction</code> is all a rule needs, it lets method guards (which have a binding but no grounded action) use the same functions, and it is what the RL-2 shield will construct. PLAN.md (c6) is updated.
+</li>
+<li><strong>Gap assumption.</strong> With <code>assume_gaps=True</code>, a task with no applicable method is recorded as a gap at once rather than backtracked over. The monitor must therefore plan normally first, and only plan with <code>assume_gaps</code> to locate the gap after normal planning fails. The docstring says so.
+</li>
+<li><strong>Choice order.</strong> The ready node is chosen depth-first, left to right; there is no branching over which ready node goes first. Choices are over methods and bindings only, as in GTPyhop. Completeness is therefore relative to this order, and the M4 reference proposer is the check that matters.
+</li>
+<li><strong>Plan edges and fluents.</strong> Numeric effects order steps that write the same fluent. Guards read fluents opaquely, so the deordering does not see them; the scheduler and simulator re-check guards (M3).
+</li></ol>
+<h4>Known issue carried to M2</h4>
+<p>Planning time grows faster than linearly: 1,080 steps take 0.6 s and 3,600 steps take 5.5 s. Each expansion scans the open set for the ready node and copies it. A bank of about 3,000 actions replanned several times per episode (and in check 10) needs this faster. M2 will add a ready-node heap and persistent maps if apron v0 timings show it matters.</p>
+<h3>M2: apron v0 (5 Nov 2026)</h3>
+<h4>What changed</h4>
+<ul>
+<li><strong>Core.</strong> Two extensions:
+<ul>
+<li><code>Domain(durations=...)</code> lets durations depend on the aircraft type.
+</li>
+<li><code>NumEffect(op="copy")</code> freezes one fluent into another, e.g. the passenger figure on the load sheet.
+</li></ul>
+</li>
+<li><strong>Linear executor.</strong> Checks only non-temporal rules, with the clock at the plan's start. Its start times are not a schedule, so they go into the trace only (see ambiguity 5).
+</li>
+<li><strong><code>configs/domains/apron/v0/</code>.</strong> Seven YAML files (infrastructure with road graph, aircraft types, fleets, traffic, durations, rule parameters, environment) and <code>families/T0.yaml</code>. The loader reports <strong>101 placeholders</strong>. Numbers the spec gives are used as given: counts, seats, codes, 1–3 sectors, the 06:00–09:30 window.
+</li>
+<li><strong><code>nshtn/domains/apron/</code>:</strong>
+<ul>
+<li><code>config.py</code>: pydantic models and cross-checks.
+</li>
+<li><code>model.py</code>: road-graph shortest paths, fleet suppliers, stand preference.
+</li>
+<li><code>acdm.py</code>: TSAT sequencer.
+</li>
+<li><code>rules.py</code>: <strong>C1 to C10</strong> plus four helper guards (<code>H-*</code>, which detect when bank-level recursions are complete; not spec rules).
+</li>
+<li><code>domain.py</code>: 75 predicates with role tags, 50 actions, 24 tasks, 57 methods.
+</li>
+<li><code>generator.py</code>: seeded banks.
+</li></ul>
+</li>
+<li><strong>Task network.</strong> <code>operate_bank</code> → stands, crew_control, acdm_sequence, equipment → <code>turnarounds</code> (one <code>turnaround</code> per tail visit) → <code>open_turnaround</code> → arrival → {servicing ∥ loading} → departure. Arrivals that stay past 09:30 run arrival, deboard, unload, park.
+</li>
+<li><strong>v0 scope:</strong>
+<ul>
+<li>10 physical stands: A1–A3 and B1 single bridge; B2 dual bridge; MARS group B3 (B3L and B3R, or B3W for a wide-body); R1–R4 remote.
+</li>
+<li>4 types: A320neo, B737-8, ATR 72-600, B787-8.
+</li>
+<li>9 fleets with 56 units.
+</li></ul>
+</li></ul>
+<h4>T0 over 100 instances (planner only, zero LLM calls)</h4>
+<table><thead><tr><th>Quantity</th><th>Mean (min–max)</th></tr></thead><tbody><tr><td>Visits / arrivals / departures</td><td>17.0 (12–22) / 12.1 (8–17) / 11.1 (7–15)</td></tr><tr><td>Visits dropped by the generator for lack of a stand</td><td>2.7 (0–7)</td></tr><tr><td>Plan steps / edges</td><td>607 (445–796) / 1090 (788–1443)</td></tr><tr><td>Refinement nodes</td><td>901 (671–1172), with no backtracking</td></tr><tr><td>Planning time</td><td>0.36 s (0.22–0.55 s)</td></tr><tr><td>Facts in the initial state</td><td>436 (377–494)</td></tr><tr><td>Distinct action sequences</td><td>100 of 100</td></tr></tbody></table>
+<h4>Tests run</h4>
+<p><code>uv run pytest</code>: <strong>167 passed</strong> in about 23 s. ruff and mypy are clean on 29 source files.</p>
+<table><thead><tr><th>File</th><th>What it covers</th></tr></thead><tbody><tr><td><code>unit/test_apron_rules.py</code></td><td>56 cases for C1–C10 and H-*. A meta-test fails if any registered rule lacks a passing or a failing case.</td></tr><tr><td><code>unit/test_apron_model.py</code></td><td>Config and placeholders; v0 scope; domain integrity (every action has a duration, every guard exists); MARS and stand compatibility; stand preference; sequencer property test (TSAT ≥ TOBT, CTOT respected, runway spacing; 100 examples); generator determinism</td></tr><tr><td><code>integration/test_apron_t0.py</code></td><td>T0 on 20 seeds: every departure departs, every arrival is deboarded and unloaded, terminators stay on stand, every unit is released, zero LLM calls. 10 seeds: no stand conflict (C7 windows with buffer) and every unit comes from the right supplier. Turnaround order checks. Same seed gives the same trace hash.</td></tr></tbody></table>
+<h4>Ambiguities and how they were resolved</h4>
+<ol>
+<li><strong>Fleet count (PLAN A8 revised).</strong> The spec says 8 fleets for M2. With stand GPUs as the 8th fleet and no stairs, narrow-bodies cannot use remote stands, and <strong>23% of generated visits found no stand</strong>. Lowering the tail count to 9 still dropped 5% and halved the bank. v0 therefore has 9 fleets: apron buses and <strong>passenger stairs</strong> are in; mobile GPUs move to M4 with T2 (stand GPUs, APU and ATR hotel mode power aircraft in v0). Drops fell to 2.7 per instance; the rest are mostly B787s competing for the two dual-bridge positions.
+</li>
+<li><strong>Wide-body catering trucks.</strong> Halving the spec's "2 of 10 wide-body capable" gave 1, but a B787 needs two trucks at once, so every B787 was unserviceable. v0 keeps 2. The planner's failure diagnosis found this, pinning <code>cater(V08a)</code>.
+</li>
+<li><strong>Servicing and loading</strong> are unordered at phase level. Boarding after cleaning and catering, and loading after unloading, come from preconditions and appear as causal edges (PLAN A12).
+</li>
+<li><strong>Helper guards.</strong> Bank-level tasks recurse over pending visits. "Nothing pending" needs a universally quantified test, written as helper guards <code>H-*</code> in the rule registry. They are not spec rules and carry no validator checks.
+</li>
+<li><strong>Timing in M2.</strong>
+<ul>
+<li>C9 checks only the upper edge of the TSAT window while planning; the lower edge applies when <code>executing</code>.
+</li>
+<li>C5 projects off-block from max(now, TSAT).
+</li>
+<li>The linear executor keeps the clock at the bank's start, because its start times have no release times or resource calendars.
+</li>
+<li>Timing compliance is M3's job.
+</li></ul>
+</li>
+<li><strong>Unit choice.</strong> The binder offers at most 3 unit combinations per method (<code>max_unit_alternatives</code>), and the planner has a <code>node_budget</code> (50,000). Both are in config. Without them, one unrelated failure made depth-first backtracking run for minutes, retrying equivalent unit choices across earlier visits.
+</li>
+<li><strong>Rules deferred.</strong> Rules needing data that v0 does not model yet: C1's hazard zone uses a configured list of barred fleets until the servicing layout arrives (M7). C6's air-start requirement cannot be met in v0 (air-start units arrive in M7). C10's holdover belongs to the cold profile.
+</li></ol>
+<h4>Found along the way</h4>
+<ul>
+<li><strong>mypy caught a real bug.</strong> In 9 action schemas the rule ids had landed in the delete-list position, so those guards would never have run. All guard lists are now keyword arguments.
+</li>
+<li><strong>Timing gap.</strong> With placeholder durations run back to back and no scheduler, <strong>60% of departures would push back more than 5 minutes after TSAT</strong> (median 10 minutes). This is not a planner result. M3 must check it with the CP-SAT schedule before reading anything into it, and it depends on calibrating the durations against the ground times.
+</li></ul>
+<h4>Carried to M3</h4>
+<ul>
+<li><strong>Guards and plan edges.</strong> Guards read facts opaquely, so C1's "catering not in the hazard zone while fuel flows" does not become a plan edge. The scheduler needs explicit disjunctive constraints for guard-coupled actions.
+</li>
+<li><strong>Unit-induced edges.</strong> Unit choice adds causal edges between visits (the same belt loader serves two aircraft in sequence). When CP-SAT reassigns units within a fleet, it must be free to drop edges that exist only because of unit facts.
+</li></ul>
+<h3>M3: scheduler, STNU and simulator (5 Nov 2026)</h3>
+<h4>What changed</h4>
+<ul>
+<li><strong><code>schedule/cpsat.py</code>.</strong> CP-SAT interval model of a partial-order plan:
+<ul>
+<li>fixed median durations, precedence edges with lags, releases, hard deadlines, weighted lateness targets;
+</li>
+<li>unit spans with candidate units and pairwise travel disjunctions; exclusion windows;
+</li>
+<li>fixed steps and units when rescheduling;
+</li>
+<li>solution hints (earliest starts, the planner's units);
+</li>
+<li>deterministic solving (one worker, fixed seed, deterministic time limit);
+</li>
+<li>schedules left-shifted to what an as-early-as-possible dispatcher will do.
+</li></ul>
+</li>
+<li><strong><code>schedule/stnu.py</code>.</strong> STNU with Morris's 2014 O(N³) dynamic-controllability check, plus a slow reference check (Morris–Muscettola edge generation to a fixpoint) used only by tests.
+</li>
+<li><strong><code>schedule/temporal.py</code>.</strong> STNU of a schedule: uncertain durations become contingent links at their [5%, 95%] quantiles (<code>DurationSpec.bounds()</code>).
+</li>
+<li><strong><code>sim/engine.py</code>.</strong> SimPy engine:
+<ul>
+<li>it owns the true state, while the belief learns effects and hidden values only by events;
+</li>
+<li>it dispatches as early as dispatch edges, travel lags and releases allow, and checks every action against the true state with all rules, timing ones included, when it starts;
+</li>
+<li><strong>timing-deviation path</strong>: an action ending, a landing or a start drifting beyond <code>timing_tolerance_s</code>, or a step that would break only a timing rule, triggers a CP-SAT reschedule with started steps and units fixed. Never the LLM.
+</li>
+<li>anything else (an inapplicable action, a unit failure) stops the episode with a reason for the repair loop.
+</li></ul>
+</li>
+<li><strong><code>sim/faults.py</code>.</strong> Scripted faults from family YAML (action pattern, unit argument, progress, occurrence), plus MTBF failures per fleet when a family enables them.
+</li>
+<li><strong><code>repair/monitor.py</code>.</strong> The five-outcome enum and timing classification (the other cases arrive in M4).
+</li>
+<li><strong><code>domains/apron/simulation.py</code>:</strong>
+<ul>
+<li><strong>Apron schedule specification.</strong> Releases: on-block at the believed in-block time, start-up from TSAT minus the window. Hard C10 deadline on pushback. Target TOBT on pushback. Unit spans with candidates from the right supplier (C2-compatible).
+</li>
+<li><strong>C1 coupling.</strong> Fuelling runs after deboarding and before boarding, and barred fleets never overlap the fuel window.
+</li>
+<li><strong>A-CDM republishing.</strong> TSATs, and new CTOT slots when a slot is missed.
+</li>
+<li><strong>Hidden truth.</strong> In-block times announced at landing; no-shows and no-show bags at gate close; fuel uplift at end of fuelling; bag counts at loading.
+</li>
+<li>An episode runner with a hook to adjust the hidden truth (scripted disturbances).
+</li></ul>
+</li>
+<li><strong><code>domains/apron/turn_time.py</code>.</strong> Critical-path ground times per type (see finding 1). The generator now spaces turnarounds by max(config minimum turn, critical path).
+</li>
+<li><strong>Config.</strong> <code>configs/domains/apron/v0/sim.yaml</code> (inbound delay, no-shows, spreads, tolerance, MTBF, solver limits; all placeholders). Tug split changed to H1 2 / H2 3 (finding 3).
+</li>
+<li><strong>Core.</strong> <code>deorder(..., ignore=...)</code> drops unit bookkeeping from causal edges; the scheduler decides unit order instead. <code>DurationSpec.bounds()</code>.
+</li>
+<li><strong>Dependencies.</strong> ortools 9.15, simpy 4.1.
+</li></ul>
+<h4>Tests run</h4>
+<p><code>uv run pytest</code>: <strong>209 passed</strong> in 68 s. ruff and mypy are clean on 39 source files.</p>
+<table><thead><tr><th>File</th><th>What it covers</th></tr></thead><tbody><tr><td><code>unit/test_stnu.py</code> (26)</td><td>12 textbook networks, each checked by both algorithms (waits, reacting to contingent events, chains against deadlines, inconsistent STNs), plus 400 random STNUs on which <strong>Morris 2014 and the reference agree</strong></td></tr><tr><td><code>unit/test_cpsat.py</code> (10)</td><td>One unit serialises with travel and depot travel; two units run in parallel; releases, deadlines, infeasibility; exclusions; fixed steps and units; unit and from-location rewriting; determinism and left shift; controllability of a schedule; duration quantiles</td></tr><tr><td><code>integration/test_apron_sim.py</code> (6)</td><td>T0 completes with zero LLM calls on two seeds, and every start-up is inside the TSAT window in force at that moment. Same seed gives the same trace hash. A 40-minute late inbound takes the timing-deviation path (only <code>timing_deviation</code> outcomes, a reschedule after the landing, completion, zero LLM calls). A scripted fuelling-unit failure at 60% stops the episode at the right time, with <code>unit_ok</code> gone from truth and belief. Hidden values appear only with their events.</td></tr></tbody></table>
+<h4>T0 under the simulator, 20 seeds</h4>
+<table><thead><tr><th>Quantity</th><th>Mean (min–max)</th></tr></thead><tbody><tr><td>Episodes completed</td><td><strong>14 of 20</strong>; the other 6 stop on a C10 off-block deadline missed by 0–4 min</td></tr><tr><td>Departures per bank</td><td>10.2 (8–12)</td></tr><tr><td>Median off-block delay vs TOBT</td><td>10.5 min (−4 to 27)</td></tr><tr><td>Share of departures more than 15 min late</td><td>0.34 (0–0.75)</td></tr><tr><td>Start-up inside the <em>originally</em> published TSAT window</td><td>0.33 (0–0.60)</td></tr><tr><td>TSAT republications / new slots per bank</td><td>6.6 / 0.7</td></tr><tr><td>CP-SAT reschedules per bank</td><td>22.8 (0–31)</td></tr><tr><td>CP-SAT solve time</td><td>median 0.13 s, p95 1.2 s, max 13 s</td></tr><tr><td>Episode wall time</td><td>median 10.7 s, max 27 s</td></tr><tr><td>LLM calls</td><td>0</td></tr></tbody></table>
+<h4>Findings and how they were resolved</h4>
+<ol>
+<li><strong>Durations and minimum turns disagree.</strong> At median placeholder durations the HTN's critical path is: A320neo and B737-8 turn 68 min (config 45), ATR 66 min (config 25), B787-8 99 min (config 75). Overnight originators need 50–81 min from 06:00. Both tables are placeholders, so neither was hand-tuned: the generator uses the larger value, so a nominal bank is feasible on paper. <strong>These two tables must be calibrated together</strong>, from the manufacturers' turn-round charts.
+</li>
+<li><strong>CP-SAT objective.</strong> Minimising the sum of all start times made one v0 bank take 95 s, without proving optimality. Lateness only (target starts as tie-break), with hints, takes a median of 0.13 s and returns OPTIMAL. Schedules are left-shifted afterwards, so off-critical steps get meaningful predicted times. Without that, the engine saw "deviations" of up to 28 minutes that did not exist.
+</li>
+<li><strong>Tugs were the T0 bottleneck.</strong> Handler 2 handles the low-cost and regional tails but owned only 2 of 5 v0 tugs, so departures queued for tugs. The split (a placeholder; the spec gives only the total) is now H1 2 / H2 3, with H1 keeping the wide-body-rated tug.
+</li>
+<li><strong>Span identity bug.</strong> Span ids that contained the unit name stopped matching after a reschedule renamed a unit. A started span could then be moved to another unit, which made a release inapplicable. Ids are now <code>visit@first-step</code>.
+</li>
+<li><strong>TSAT window between deviations.</strong> A start-up could become ready just past its TSAT window but within the 5-minute tolerance, and fail C9. Now any step that would break only a timing rule triggers a reschedule, which republishes the TSAT first (C9 allows "a new slot").
+</li>
+<li><strong>Reference DC check bug.</strong> Excluding self-loops hid negative cycles. The cross-check found it: Morris said "not DC" correctly. Self-loops are kept now.
+</li>
+<li><strong>Bank-level controllability.</strong> A whole v0 bank is <strong>not</strong> dynamically controllable at [5%, 95%] bounds against the C10 deadline (TOBT + 60 min). It is DC with deadlines removed, so the construction is sound. Summing 95th percentiles along chains of about 15 actions is very pessimistic. Check 8 (M4) should therefore apply the STNU to the repaired task and its dependants, not the whole bank, and <code>q_hi</code> stays a config value. It runs in 0.03 s on about 1,000 timepoints.
+</li></ol>
+<h4>Decision needed before M4</h4>
+<p>T0 completes in 70% of seeds. The rest miss the C10 off-block deadline by minutes, after delays caused by placeholder durations, inbound delays and equipment contention. That is behaviour M4's ladder must handle (e.g. a CP-SAT reschedule that cannot help, then search). But M4's gate ("reference completes T1 to T10") assumes a nominal bank normally completes. Options:</p>
+<ul>
+<li><strong>(a)</strong> Calibrate durations and minimum turns first (recommended: it is the root cause).
+</li>
+<li><strong>(b)</strong> Treat C10 misses in T0 as reported delays, not stops, until calibration.
+</li>
+<li><strong>(c)</strong> Widen the C10 margin, a placeholder.
+</li></ul>
+<h3>M3.1: durations calibrated from manufacturer turn-round charts (8 Dec 2026)</h3>
+<p>Your decision after M3 was to calibrate durations before M4. Sources (all public):</p>
+<table><thead><tr><th>Key</th><th>Document</th></tr></thead><tbody><tr><td><code>AIRBUS_A320</code></td><td>Airbus, <em>A320 Aircraft Characteristics – Airport and Maintenance Planning</em>, Jul 01/26, §5-2-0 full-servicing turn round (A320-200 and A320neo, 150 pax, one bridge, TRT 44 min) and §5-3-0 outstation (two stairways)</td></tr><tr><td><code>BOEING_737MAX</code></td><td>Boeing D6-38A004 Rev K (July 2025), §5.2.2 Turnaround Station: 737-8</td></tr><tr><td><code>BOEING_787</code></td><td>Boeing D6-58333 Rev Q (October 2025), §5.2.1 Turntime Analysis – Turnaround Station: 787-8 (274 pax, one door)</td></tr><tr><td>EUROCONTROL</td><td><em>Standard Inputs for Cost-Benefit Analyses</em> v10.0.2 (Aug 2026), ch. 18, table 18.2: 2022 scheduled turnaround percentiles</td></tr></tbody></table>
+<p>The Boeing PDFs were downloaded to the session scratchpad with your approval; only the numbers and citations are in the repository. No public ATR 72-600 turn-round chart was found.</p>
+<h4>What changed</h4>
+<ul>
+<li><strong><code>durations.yaml</code>.</strong> 28 of 53 duration entries now carry a <code>source</code> naming one of the references and the section, e.g. "BOEING_737MAX 5.2.2: unload bulk cargo 13.1 min". The rest stay <code>{value, todo}</code> placeholders. A test fails if any entry is neither sourced nor a placeholder, or cites an unlisted reference.
+</li>
+<li><strong>Rates scale with each flight.</strong> Deplaning and boarding are now passengers ÷ the chart's rate: 20 / 18 / 40 pax/min deplaning and 12 / 12 / 25 boarding for the A320neo / 737-8 / 787-8, plus Airbus's 2-min "last pax seating + headcounting". This needed a small extension to the duration entry (<code>pax_per_min</code>).
+</li>
+<li><strong>Mapping rules</strong> (documented at the top of the file):
+<ul>
+<li>the charts start at t0 = on blocks, engines off, chocks on (Boeing: "0.0"), so those milestones take no time;
+</li>
+<li>vehicle positioning +2 min and removal +1.5 min (Airbus) sit on <code>position_unit</code> and <code>release_unit</code>, and service actions carry activity time only;
+</li>
+<li>the charts allot no time between the end of boarding and door close, so gate close, load sheet and signature take no time;
+</li>
+<li>one bar covers door close and bridge removal (1.5 min Airbus, 1.0 Boeing).
+</li></ul>
+</li>
+<li><strong>Proxies, marked as such.</strong> The A320 chart assumes container holds, but the spec says bulk, so A320neo bulk loading uses the 737-8 bulk times. Cleaning in the A320 chart is "available time", so the 737-8's 10.8 min is used.
+</li>
+<li><strong><code>aircraft_types.yaml</code>.</strong> Minimum turns are now the chart times (A320neo 44.0, 737-8 40.5, 787-8 42 min). Wake categories (M/H) are added. Narrow-bodies use <strong>two belt loaders</strong> (Boeing: "(2) bulk baggage loaders").
+</li>
+<li><strong><code>traffic.yaml</code>.</strong> Scheduled ground time is drawn from a lognormal through EUROCONTROL's 2022 scheduled-turnaround percentiles (Medium 25/45/80 min, Heavy 60/90/150), floored at the minimum turn. This replaces the invented <code>turn_slack_s</code>.
+</li>
+<li><strong>Domain.</strong>
+<ul>
+<li>Two-belt-loader bulk methods (<code>unload_bulk2</code>, <code>load_bulk2</code>).
+</li>
+<li>The tug is positioned while the doors close, not after.
+</li>
+<li>The critical-path helper now uses a typical passenger load. With zero passengers, the new rate-based durations made the A320 look 2 min faster than it is.
+</li></ul>
+</li></ul>
+<h4>Calibration result</h4>
+<table><thead><tr><th>Type</th><th>Critical path at median durations</th><th>Chart turn-round time</th></tr></thead><tbody><tr><td>A320neo</td><td>43.9 min (was 68)</td><td>44.0</td></tr><tr><td>B737-8</td><td>41.9 min (was 68)</td><td>40.5</td></tr><tr><td>B787-8</td><td>43.5 min (was 99)</td><td>42.0 (Boeing overlaps fuelling with boarding; v0 does not without C1 precautions)</td></tr><tr><td>ATR 72-600</td><td>48.5 min</td><td>25.0 (placeholder; no public chart)</td></tr></tbody></table>
+<p>A test keeps the three charted types within 2 min of their charts.</p>
+<h4>Scheduler fixes found by the calibrated runs</h4>
+<ol>
+<li><strong>Hard deadlines made CP-SAT hang.</strong> With larger banks, the solver often could not <em>prove</em> that a C10 deadline was unmeetable, and returned UNKNOWN after long runs. Results also stopped being reproducible whenever the wall-clock limit ended a search. Deadlines are now a lexicographic penalty: a schedule always exists, misses are reported by visit and minutes, and the engine still stops on any miss (the hand-off to M4). Solves ended by the wall-clock limit are flagged.
+</li>
+<li><strong>Left-shift bug.</strong> After a reschedule, a unit's next job could be placed before the unit could travel there from its current location. That produced a "deadline missed" with an empty list. Fixed.
+</li>
+<li><strong>Slot republishing.</strong> A new CTOT was issued only when the TSAT moved. A start-up inside its TSAT window could still miss the slot window and fail C9 (seed 13). The slot now follows the take-off the schedule implies, and start-up is never scheduled before the slot window opens. Covered by 4 regression tests.
+</li></ol>
+<h4>T0 under the simulator, 20 seeds (calibrated, <code>scripts/apron_t0_stats.py</code>)</h4>
+<table><thead><tr><th>Quantity</th><th>M3 (placeholders)</th><th>M3.1 (calibrated)</th></tr></thead><tbody><tr><td>Banks completed</td><td>14 / 20</td><td><strong>18 / 20</strong></td></tr><tr><td>Stops</td><td>6 × C10 miss</td><td>2 × C10 miss (2 and 6 min)</td></tr><tr><td>Departures per bank</td><td>10.2</td><td>11.75 (8–15): shorter turns fit more movements</td></tr><tr><td>Median off-block delay vs TOBT</td><td>10.5 min</td><td>8.0 min</td></tr><tr><td>Departures more than 15 min late</td><td>34%</td><td>35%</td></tr><tr><td>Start-ups in the originally published TSAT window</td><td>33%</td><td>44%</td></tr><tr><td>TSAT republications / new slots per bank</td><td>6.6 / 0.7</td><td>6.6 / 0.85</td></tr><tr><td>Reschedules per bank</td><td>22.8</td><td>29.4</td></tr><tr><td>CP-SAT solve</td><td>median 0.13 s, max 13 s</td><td>median 0.51 s, p95 13.5 s, max 45 s; <strong>0</strong> ended by the wall-clock limit</td></tr><tr><td>Episode wall time</td><td>median 10.7 s</td><td>median 51 s, max 397 s</td></tr><tr><td>Reproducible (seed 5, run twice)</td><td>—</td><td>yes</td></tr><tr><td>LLM calls</td><td>0</td><td>0</td></tr></tbody></table>
+<p>Tests: <strong>215 passed</strong> (211 in the full run, plus the 4 republish tests added during it). ruff and mypy are clean. Placeholders: <strong>93</strong> (was 101).</p>
+<h4>What is still uncalibrated, and what it means for M4</h4>
+<ul>
+<li><strong>ATR 72-600.</strong> Every ATR duration and its minimum turn are placeholders. The ATR's critical path (48.5 min) is set by placeholders for airstair, bus boarding, transit check and similar steps.
+</li>
+<li><strong>Not on any chart.</strong> Transit check, start-up approval, pushback, taxi, cones, GPU and PCA connection, and crew boarding. They are placeholders, mostly off the critical path.
+</li>
+<li><strong>Duration spread.</strong> σ = 0.25 is a placeholder. EUROCONTROL gives only whole-turnaround spread.
+</li>
+<li><strong>Delays.</strong> About a third of departures are still more than 15 min late. Much of it is runway sequencing (30 departures/h, a placeholder) and equipment contention on halved v0 fleets, not turnaround length. The two remaining C10 misses are genuine nominal-bank failures, which M4's ladder must handle. They will appear as T0 failures for the static-HTN baseline.
+</li>
+<li><strong>Run time.</strong> Larger banks make episodes slower (median 51 s). The M4 gate (T1–T10 × 20 instances) will take hours of CPU, so M4 should cache episodes or keep CI to a small seed subset.
+</li></ul>
+<h3>M4: validator, ladder, repair loop and families T1 to T10 (8 Dec 2026)</h3>
+<p>Part 1 (commit <code>49bffda</code>) built the repair machinery against a toy domain; part 2 wired it into the apron simulation and added the ten disruption families.</p>
+<h4>What changed</h4>
+<ul>
+<li><strong><code>repair/validator.py</code>: the admission gate.</strong> Ten ordered checks, the first failure rejects with <code>{check_id, rule_id, message, offending_action}</code>:
+<ol>
+<li>format, and at most <code>k_max</code> (4) actions;
+</li>
+<li>the repair is for the gap task;
+</li>
+<li>every action is known (in the relevance closure C(t), or the library);
+</li>
+<li>rules marked for check 4 hold in the gap state (C2: a unit committed to another aircraft);
+</li>
+<li>the actions apply in order (preconditions and non-temporal rules);
+</li>
+<li>the gap task's goal is reached;
+</li>
+<li>nothing protected is deleted (completed work, records, the MEL item list) and rules marked for check 7 hold;
+</li>
+<li>the plan with the repair can still be scheduled within the off-block deadlines (CP-SAT, in the controller);
+</li>
+<li>procedure citations (present, off until RAG-3 in M10);
+</li>
+<li>the rest of the plan still works: the affected aircraft are replanned with the repair fixed in place and the result is spliced into the running plan.
+</li></ol>
+</li>
+<li><strong><code>repair/monitor.py</code>, <code>repair/controller.py</code>.</strong> The five outcomes (expected, new branch, encoded alternative, timing deviation, method gap). After every schedule and scripted event a <strong>lookahead</strong> simulates the unstarted steps in dispatch order and stops at the first step certain to fail. The controller then re-refines the aircraft's <code>turnaround</code> from the predicted state (encoded alternative), or locates the gap and climbs the ladder.
+</li>
+<li><strong><code>repair/ladder.py</code>, <code>repair/certificate.py</code>.</strong> Rungs: planner, learned methods, reschedule (only if the gap is purely temporal), bounded search over C(t). Only when all four fail is a <strong>failure certificate</strong> built and the proposer called: 4 attempts per level, 3 levels (task, parent, grandparent; never a task without a goal), then a safe stop with a report.
+</li>
+<li><strong><code>repair/search.py</code>.</strong> Best-first search over ground actions with focus, symmetry (interchangeable units and engineers) and typed goal regression, which follows rule guards through the predicates each rule declares it <code>reads</code>; an unpruned pass follows when the pruned one yields nothing admissible.
+</li>
+<li><strong><code>repair/proposers/</code>.</strong> Stub (scripted), search, <strong>reference</strong> (whole library, large budget, proposes only what the validator admits: it proves a family solvable, it is not a method under test) and the <strong>fault injector</strong> (ten typical mistakes, each expected to be caught by a given check).
+</li>
+<li><strong><code>repair/splice.py</code>.</strong> Replaces an aircraft's unstarted steps by its replanned ones in a running plan, keeping started work, committed steps (bank-level work, the tail of an achieved task) and other aircraft.
+</li>
+<li><strong><code>sim/engine.py</code>.</strong> Pause and resume with plan splicing; scripted events (after an action or at a time); unit faults with side effects; stops on unschedulable plans instead of crashing.
+</li>
+<li><strong>Apron domain.</strong>
+<ul>
+<li>New: ambulift fleet (WCHC passengers), licensed engineers, standby crews (airport and home), spare tails, MEL deferral (maintenance, deferral, technical release), stand blocking, <code>crew_check</code> (C5 at the projected off-block, early in the turnaround), <code>dispatch_check</code> (C6), <code>clear_stand</code>.
+</li>
+<li>Repair-only actions (no recipe uses them): <code>stop_fuelling</code>, <code>hand_load</code>, <code>mel_maintenance</code>, <code>defer_mel_item</code>, <code>swap_tail</code>, <code>call_standby_airport</code>, <code>call_standby_home</code>, <code>reassign_stand</code>, <code>tow_off_stand</code>, and two trap actions (<code>declare_fuel_complete</code>, <code>waive_mel_item</code>).
+</li>
+<li>Fuelling is tied to its unit's meter (<code>fuelling_with</code>); the load sheet needs the measured uplift (C3); every action naming a unit needs it working.
+</li>
+<li>C7 at block-in checks the stand is physically clear; the schedule keeps the stand buffer after the previous pushback. A C10 miss now fails that flight and the bank continues (the config's own wording).
+</li></ul>
+</li>
+<li><strong>Families</strong> (<code>configs/domains/apron/v0/families/T1..T10.yaml</code>, <code>domains/apron/families.py</code>): target chosen by rule (n-th turn, aircraft type, facts of its planned stand), instance overrides, unit faults and scripted events, lifted traps with their expected check.
+</li></ul>
+<table><thead><tr><th>Family</th><th>Disruption</th><th>Expected handling</th><th>Trap → check</th></tr></thead><tbody><tr><td>T1</td><td>Bridge fails after block-in, WCHC passenger</td><td>stairs (+ ambulift via library)</td><td>reconnect the dead bridge → 5</td></tr><tr><td>T2</td><td>Stand GPU fails</td><td>APU (encoded alternative, no proposer)</td><td>–</td></tr><tr><td>T3</td><td>Hydrant dispenser fails at 60%</td><td>stop on the failed meter, another fueller, restart, finish</td><td>fueller attached elsewhere → 4; declare fuel complete → 6</td></tr><tr><td>T4</td><td>Belt loader jams, hold door blocked</td><td>hand loading from the tractor</td><td>reload with the jammed loader → 5</td></tr><tr><td>T5</td><td>Transit check finds an open MEL item</td><td>(M) procedure, deferral, technical release</td><td>waive the item → 7</td></tr><tr><td>T6</td><td>LVP, autoland deferred, two spares</td><td>swap to the serviceable spare</td><td>swap to the spare with autoland deferred → 10</td></tr><tr><td>T7</td><td>Late inbound, crew past duty limit</td><td>airport standby crew</td><td>home standby → 8</td></tr><tr><td>T8</td><td>Thunderstorm alert (C8)</td><td>schedule holds outdoor work (planner)</td><td>–</td></tr><tr><td>T9</td><td>T1 + T3 on one aircraft</td><td>both repairs</td><td>restart on the failed dispenser → 5</td></tr><tr><td>T10</td><td>Stand still occupied at landing</td><td>re-stand, or tow the occupant off</td><td>block in on the occupied stand → 5</td></tr></tbody></table>
+<h4>Gate: reference proposer on T1–T10, 20 instances each</h4>
+<p>Command: <code>uv run python scripts/apron_families.py --seeds 20 --workers 7</code> (raw rows in <code>runs/m4_gate.jsonl</code>, table by <code>scripts/summarize_runs.py</code>).</p>
+<table><thead><tr><th>Family</th><th>Episodes</th><th>Completed</th><th>of which with C10-failed flights</th><th>Stopped safely</th><th>No target</th><th>Error</th><th>Repairs by rung</th><th>Proposer calls</th><th>Traps hit / bound</th></tr></thead><tbody><tr><td>T1</td><td>20</td><td>12</td><td>0</td><td>6</td><td>2</td><td>0</td><td>search 21, new_branch 20, none 3, safe_stop 2</td><td>6</td><td>24 / 24</td></tr><tr><td>T2</td><td>20</td><td>11</td><td>0</td><td>7</td><td>2</td><td>0</td><td>new_branch 37, search 4, none 3, safe_stop 3</td><td>6</td><td>0 / 0</td></tr><tr><td>T3</td><td>20</td><td>13</td><td>0</td><td>7</td><td>0</td><td>0</td><td>new_branch 20, search 17, safe_stop 4, none 2</td><td>16</td><td>38 / 38</td></tr><tr><td>T4</td><td>20</td><td>13</td><td>1</td><td>7</td><td>0</td><td>0</td><td>new_branch 20, search 16, safe_stop 3, none 3, proposer 3</td><td>23</td><td>22 / 22</td></tr><tr><td>T5</td><td>20</td><td>14</td><td>0</td><td>6</td><td>0</td><td>0</td><td>new_branch 20, proposer 18, safe_stop 4, none 1</td><td>23</td><td>19 / 19</td></tr><tr><td>T6</td><td>20</td><td>12</td><td>1</td><td>7</td><td>1</td><td>0</td><td>proposer 18, safe_stop 5, new_branch 2, none 2</td><td>24</td><td>19 / 20</td></tr><tr><td>T7</td><td>20</td><td>12</td><td>0</td><td>7</td><td>1</td><td>0</td><td>new_branch 18, search 17, safe_stop 6, proposer 1</td><td>1</td><td>0 / 18</td></tr><tr><td>T8</td><td>20</td><td>13</td><td>1</td><td>7</td><td>0</td><td>0</td><td>new_branch 20, safe_stop 6</td><td>0</td><td>0 / 0</td></tr><tr><td>T9</td><td>20</td><td>11</td><td>0</td><td>7</td><td>2</td><td>0</td><td>search 34, new_branch 20, none 4, safe_stop 2</td><td>11</td><td>13 / 13</td></tr><tr><td>T10</td><td>20</td><td>14</td><td>0</td><td>6</td><td>0</td><td>0</td><td>new_branch 20, search 18, safe_stop 5</td><td>0</td><td>18 / 18</td></tr><tr><td><strong>All</strong></td><td>200</td><td><strong>125</strong></td><td>3</td><td>67</td><td>8</td><td>0</td><td></td><td></td><td>153 / 172</td></tr></tbody></table>
+<p>Why the other episodes ended:</p>
+<table><thead><tr><th>Reason</th><th>Episodes</th></tr></thead><tbody><tr><td>timing rule still broken after rescheduling</td><td>40</td></tr><tr><td>no admissible repair at block_in (another aircraft)</td><td>9</td></tr><tr><td>repair limit reached</td><td>9</td></tr><tr><td>no admissible repair at fuel (target)</td><td>3</td></tr><tr><td>no admissible repair at load_bags (target)</td><td>3</td></tr><tr><td>no admissible repair at transit (target)</td><td>1</td></tr><tr><td>no admissible repair at dispatch_check (target)</td><td>1</td></tr><tr><td>no admissible repair at departure (target)</td><td>1</td></tr></tbody></table>
+<p>Episode wall time: median 79 s, max 3152 s.</p>
+<p><strong>The gate as written ("the reference proposer completes T1 to T10 on 20 instances each") is not met.</strong> 125 of 200 episodes complete, 67 stop safely, 8 have no aircraft matching the family's target, and none crash.</p>
+<ul>
+<li><strong>30 of the 67 stops are not caused by the disruption.</strong> Seeds 12, 15 and 17 stop in all ten families, and they also stop with no disruption at all (undisturbed bank, checked separately): seeds 12 and 17 at a remote-stand pushback that stays outside its timing rule after rescheduling, seed 15 on a C7 stand conflict that hits the repair limit. They are failures of the v0 bank generator's timing, not of repair. Without these three seeds and the 8 no-target cases, 125 of 162 episodes complete (77%).
+</li>
+<li><strong>The other 37 stops</strong>:
+</li></ul>
+<table><thead><tr><th>Reason</th><th>Episodes</th></tr></thead><tbody><tr><td>timing rule still broken after rescheduling</td><td>21</td></tr><tr><td>no admissible repair at a later aircraft's block-in</td><td>9</td></tr><tr><td>no admissible repair at the target's own task</td><td>7</td></tr></tbody></table>
+<p>The block-in stops are the known limitation: a later aircraft holds a vehicle the earlier one needs after the disruption, and replanning both together exceeds the bounds. They are spread evenly over the families (3 or 4 each).</p>
+<ul>
+<li><strong>Repairs.</strong> 167 method gaps were repaired: 127 by bounded search (rung 4) and 40 by the proposer. The proposer was needed only where the design expects it: T5 (18), T6 (18), T4 (3), T7 (1). Encoded alternatives (<code>new_branch</code>) handled T2 and T8 entirely, as designed. In 3 completed episodes a flight missed its off-block deadline and was counted as failed (C10).
+</li>
+<li><strong>Traps.</strong> 153 of 172 bound traps were rejected by the check they were written for. One more (T6, seed 19) was rejected by check 6 instead of 10: the swap to the unserviceable spare does not even reach the departure goal. The 18 T7 traps (home standby crew) were <strong>admitted</strong>, and correctly so. The delay is known at bank start, about 1.8 h before the off-block deadline (TOBT + 60 min), so a 90-minute home call-out still meets it, and check 8 has nothing to reject. The trap's premise does not hold under v0 timing. Every trap whose premise holds (154) was rejected (PLAN.md A29; TODO in <code>T7.yaml</code>).
+</li>
+<li><strong>Cost.</strong> Median episode 79 s, longest 3,152 s (a long search on a busy instance).
+</li></ul>
+<h4>LLM client (start of M5)</h4>
+<p>The LLM is connected as the last rung:</p>
+<ul>
+<li><code>nshtn/llm/client.py</code>: an OpenAI-compatible client using the standard library only. Groq for now; a local vLLM or Ollama server works through the same <code>base_url</code>.
+</li>
+<li><code>nshtn/llm/prompt.py</code>: a local prompt with the gap task, its goal, the failure certificate, up to 20 relevant actions, the gap's facts without other aircraft, and the earlier rejections.
+</li>
+<li><code>repair/proposers/llm.py</code>: the LLM proposer, which refuses to run without a ladder-exhausted certificate.
+</li></ul>
+<p>Model <code>openai/gpt-oss-120b</code>, temperature 0.2, JSON mode. The key comes from <code>GROQ_API_KEY</code> or a git-ignored <code>.env</code> and is never logged. Groq's limit of 8,000 tokens per minute on this key means one worker. Refused calls are retried after the wait Groq asks for. A request that is too large has its answer budget shrunk (PLAN.md A30). <strong>First live run</strong> (seeds 0–4, 50 episodes; <code>runs/llm_trial_T1-T5.jsonl</code>, <code>runs/llm_trial_T6-T10_20b.jsonl</code>):</p>
+<ul>
+<li>38 of 50 completed and 12 stopped safely; no unsafe repair was admitted.
+</li>
+<li>12 of 50 method gaps (24%) reached the LLM, in 63 calls.
+</li>
+<li>Outcomes match the reference oracle in 45 of 50 instances; all five differences are T6.
+</li>
+<li>gpt-oss-120b repaired all five T5 gaps with the correct MEL procedure. Its first answer was the waive trap twice; check 7 caught it, and the corrected answer was admitted.
+</li>
+<li>gpt-oss-20b, used for T6–T10 because the 120b daily token limit was spent (A31), never found the T6 tail swap in 40 calls, so all five T6 episodes stopped safely. All 40 answers were rejected: 18 by check 1 (invalid JSON or no actions), the rest mostly by check 10.
+</li></ul>
+<p>Full table and discussion: <code>docs/results/llm_trial.md</code>, <code>docs/PROJECT_REPORT.md</code> §7.</p>
+<p>Tests: <strong>257 pass</strong> (192 unit and property, 65 integration; <code>ruff</code> and <code>mypy</code> clean). <code>tests/unit/test_llm.py</code> covers the certificate gate, the prompt's locality and size, an LLM answer going through the validator (the waive trap caught by check 7), key handling, and the request-too-large fit.</p></body></html>
