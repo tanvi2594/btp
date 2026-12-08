@@ -79,6 +79,7 @@ PREDICATES = [
     _p("has_apu", ("actype",)),
     _p("hold_bulk", ("actype",)),
     _p("hold_uld", ("actype",)),
+    _p("two_belt_loaders", ("actype",)),
     _p("two_caterers", ("actype",)),
     _p("owned_by", ("unit", "org"), R.CUSTODIAN),
     _p("special", ("unit",)),
@@ -388,6 +389,20 @@ def actions(cfg: ApronConfig) -> list[ActionSchema]:
             doc="Unload bulk holds with a belt loader and a baggage tractor.",
         ),
         a(
+            "unload_bulk2",
+            (V, ("?l", "belt_loader"), ("?l2", "belt_loader"), ("?t", "baggage_tractor")),
+            [
+                pos("unit_attached", "?l", "?v"),
+                pos("unit_attached", "?l2", "?v"),
+                pos("unit_attached", "?t", "?v"),
+                neg("unloaded", "?v"),
+            ],
+            [("unloaded", "?v")],
+            guards=OUTDOOR,
+            resources=(unit("?l", "belt_loader"), unit("?l2", "belt_loader"), unit("?t", "baggage_tractor")),
+            doc="Unload forward and aft bulk holds with two belt loaders and a baggage tractor.",
+        ),
+        a(
             "unload_uld",
             (V, ("?l", "high_loader"), ("?l2", "high_loader"), ("?t", "baggage_tractor")),
             [
@@ -484,6 +499,22 @@ def actions(cfg: ApronConfig) -> list[ActionSchema]:
             resources=(unit("?l", "belt_loader"), unit("?t", "baggage_tractor")),
             observes=("bag_counts",),
             doc="Load bags into bulk holds.",
+        ),
+        a(
+            "load_bulk2",
+            (V, ("?l", "belt_loader"), ("?l2", "belt_loader"), ("?t", "baggage_tractor")),
+            [
+                pos("unloaded", "?v"),
+                pos("unit_attached", "?l", "?v"),
+                pos("unit_attached", "?l2", "?v"),
+                pos("unit_attached", "?t", "?v"),
+                neg("bags_loaded", "?v"),
+            ],
+            [("bags_loaded", "?v")],
+            guards=OUTDOOR,
+            resources=(unit("?l", "belt_loader"), unit("?l2", "belt_loader"), unit("?t", "baggage_tractor")),
+            observes=("bag_counts",),
+            doc="Load bags into forward and aft bulk holds with two belt loaders.",
         ),
         a(
             "load_uld",
@@ -900,8 +931,10 @@ def done(task: str, *goal: Literal) -> Method:
 
 def methods(model: ApronModel) -> list[Method]:
     bulk_roles = [("?l", "?lf", "belt_loader"), ("?t", "?tf", "baggage_tractor")]
+    bulk2_roles = [("?l", "?lf", "belt_loader"), ("?l2", "?l2f", "belt_loader"), ("?t", "?tf", "baggage_tractor")]
     uld_roles = [("?l", "?lf", "high_loader"), ("?l2", "?l2f", "high_loader"), ("?t", "?tf", "baggage_tractor")]
-    ty_bulk = [pos("visit_type", "?v", "?ty"), pos("hold_bulk", "?ty")]
+    ty_bulk = [pos("visit_type", "?v", "?ty"), pos("hold_bulk", "?ty"), neg("two_belt_loaders", "?ty")]
+    ty_bulk2 = [pos("visit_type", "?v", "?ty"), pos("hold_bulk", "?ty"), pos("two_belt_loaders", "?ty")]
     ty_uld = [pos("visit_type", "?v", "?ty"), pos("hold_uld", "?ty")]
     return [
         # bank level
@@ -1111,6 +1144,15 @@ def methods(model: ApronModel) -> list[Method]:
             "unload.m_bulk", "unload", (TY,), bulk_roles, [S("unload_bulk", ("?v", "?l", "?t"))], model, ty_bulk
         ),
         _with_units(
+            "unload.m_bulk2",
+            "unload",
+            (TY,),
+            bulk2_roles,
+            [S("unload_bulk2", ("?v", "?l", "?l2", "?t"))],
+            model,
+            ty_bulk2,
+        ),
+        _with_units(
             "unload.m_uld", "unload", (TY,), uld_roles, [S("unload_uld", ("?v", "?l", "?l2", "?t"))], model, ty_uld
         ),
         done("transit", pos("released", "?v")),
@@ -1179,6 +1221,15 @@ def methods(model: ApronModel) -> list[Method]:
             "load_bags.m_bulk", "load_bags", (TY,), bulk_roles, [S("load_bulk", ("?v", "?l", "?t"))], model, ty_bulk
         ),
         _with_units(
+            "load_bags.m_bulk2",
+            "load_bags",
+            (TY,),
+            bulk2_roles,
+            [S("load_bulk2", ("?v", "?l", "?l2", "?t"))],
+            model,
+            ty_bulk2,
+        ),
+        _with_units(
             "load_bags.m_uld", "load_bags", (TY,), uld_roles, [S("load_uld", ("?v", "?l", "?l2", "?t"))], model, ty_uld
         ),
         done("board", pos("boarded", "?v")),
@@ -1220,7 +1271,6 @@ def methods(model: ApronModel) -> list[Method]:
                 (0, 1),
                 (1, 2),
                 (1, 3),
-                (1, 4),
                 (1, 5),
                 (4, 6),
                 (5, 6),
@@ -1313,13 +1363,30 @@ def duration_fn(cfg: ApronConfig, schemas: dict[str, ActionSchema]) -> DurationF
     def duration(action: GroundAction, state: State) -> DurationSpec:
         base = schemas[action.name].duration
         entry = cfg.durations.actions[action.name]
-        if not entry.by_type:
+        if not entry.by_type and not entry.pax_per_min:
             return base
         visit = next((x for x in action.args if state.objects.get(x) == "visit"), None)
         ac_type = visit_type(state, visit) if visit else None
-        if ac_type in entry.by_type:
-            return base.model_copy(update={"median_s": entry.by_type[ac_type]})
-        return base
+        if ac_type is None:
+            return base
+        median = entry.by_type.get(ac_type, base.median_s)
+        rate = entry.pax_per_min.get(ac_type)
+        if rate:
+            pax = state.fluent("pax", visit or "", default=0)
+            assert isinstance(pax, int | float)
+            median += 60.0 * float(pax) / rate
+        if median == base.median_s:
+            return base
+        sigma = base.sigma if base.sigma > 0 else cfg.durations.default_sigma
+        timed = median > 0
+        return base.model_copy(
+            update={
+                "median_s": median,
+                "dist": "lognormal" if timed else "fixed",
+                "sigma": sigma if timed else 0.0,
+                "contingent": timed,
+            }
+        )
 
     return duration
 

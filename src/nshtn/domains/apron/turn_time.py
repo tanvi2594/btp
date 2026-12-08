@@ -54,6 +54,8 @@ def _visit_state(cfg: ApronConfig, type_id: str, overnight: bool) -> State:
         ("pending_tsat", v),
     ]
     start = cfg.traffic.start_s
+    lf = cfg.traffic.load_factor
+    pax = round(cfg.type(type_id).seats * (lf.min + lf.max) / 2)  # a typical load: rate-based durations need it
     fluents |= {
         ("sibt", v): start,
         ("sobt", v): FAR,
@@ -62,8 +64,8 @@ def _visit_state(cfg: ApronConfig, type_id: str, overnight: bool) -> State:
         ("tsat", v): FAR,
         ("offblock_deadline", v): FAR,
         ("max_offblock", c): FAR,
-        ("pax", v): 0,
-        ("pax_final", v): 0,
+        ("pax", v): pax,
+        ("pax_final", v): pax,
         ("noshow_bags", v): 0,
     }
     if overnight:

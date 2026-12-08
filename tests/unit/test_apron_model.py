@@ -28,6 +28,32 @@ def test_config_loads_with_placeholders_reported() -> None:
         raise AssertionError("strict calibration must refuse placeholders")
 
 
+BOOKKEEPING = {"allocate_stand", "confirm_crew", "publish_tsat", "open_turnaround"}
+
+
+def test_calibrated_durations_cite_a_listed_reference() -> None:
+    """A duration is either a {value, todo} placeholder or carries a source that names
+    one of the listed references (bookkeeping steps take no time and need neither)."""
+    placeholder_paths = {t.path for t in LOADED.todos}
+    refs = CFG.durations.references
+    for name, entry in CFG.durations.actions.items():
+        if name in BOOKKEEPING or (f"durations.actions.{name}.median_s" in placeholder_paths and not entry.by_type):
+            continue
+        if entry.source is None:
+            assert f"durations.actions.{name}.median_s" in placeholder_paths, f"{name}: neither sourced nor a TODO"
+            continue
+        assert any(key in entry.source for key in refs), f"{name}: source names no listed reference"
+
+
+def test_calibrated_ground_times_match_the_charts() -> None:
+    from nshtn.domains.apron.turn_time import ground_times
+
+    ground = ground_times(CFG)
+    for type_id in ("A320N", "B38M", "B788"):  # charted types; the ATR has no public chart
+        chart = CFG.type(type_id).min_turn_s
+        assert abs(ground[type_id].turn_s - chart) <= 120, (type_id, ground[type_id].turn_s, chart)
+
+
 def test_v0_scope() -> None:
     assert {t.id for t in CFG.aircraft_types.types} == {"A320N", "B38M", "AT76", "B788"}
     physical = {s.id for s in CFG.infrastructure.stands if s.mars_slot != "W"}

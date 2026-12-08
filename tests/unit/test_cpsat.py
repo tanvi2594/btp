@@ -51,8 +51,12 @@ def test_release_deadline_and_infeasibility() -> None:
     spec = dataclasses.replace(two_jobs(("U1", "U2")), releases={0: 500}, deadlines={5: 400})
     s = solve(spec, travel)
     assert s.ok and s.start[0] >= 500 and s.start[5] <= 400
-    impossible = dataclasses.replace(spec, deadlines={2: 500})  # step 2 needs at least 500 + 110
-    assert solve(impossible, travel).status == "INFEASIBLE"
+    assert s.deadline_misses == {}
+    # step 2 cannot start before 500 + 10 + 100: the schedule still exists and names the miss
+    impossible = dataclasses.replace(spec, deadlines={2: 500, 5: 400})
+    late = solve(impossible, travel)
+    assert late.ok and late.deadline_misses == {2: 110}
+    assert late.start[5] <= 400  # the other deadline is still met
 
 
 def test_exclusion_windows_do_not_overlap() -> None:

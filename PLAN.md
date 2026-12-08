@@ -241,7 +241,8 @@ def stnu_of(spec, schedule, travel, duration) -> STNU           # contingent lin
 
 - Travel between spans is modelled with **pairwise disjunctions** per unit (exact because shortest-path travel times satisfy the triangle inequality), not a circuit. Simpler, and fast enough at v0 scale (median solve 0.13 s).
 - Staff (cumulative, C11) is not modelled yet: it arrives with staff in M7.
-- Determinism: one worker, fixed seed, deterministic time limit.
+- Determinism: one worker, fixed seed, deterministic time limit. A solve ended by the wall-clock limit instead is flagged (`hit_wall_limit`), because it is not reproducible.
+- Deadlines (C10) are a lexicographic penalty, not hard constraints: the solver always returns a schedule, and `Schedule.deadline_misses` names any step past its deadline. Proving that a large bank cannot meet a deadline ran past every time limit.
 - Lognormal durations are unbounded. Contingent links use the config quantiles `[q_lo, q_hi]` (ambiguity A9).
 
 ### c8. Simulator, observations, belief (`sim/`) — as built in M3

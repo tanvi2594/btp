@@ -86,6 +86,8 @@ class Schedule:
     unit_of: Mapping[str, str] = field(default_factory=dict)  # span id -> unit
     objective: float = 0.0
     wall_ms: float = 0.0  # volatile
+    deadline_misses: Mapping[int, int] = field(default_factory=dict)  # step -> seconds past its deadline
+    hit_wall_limit: bool = False  # the wall-clock limit, not the deterministic one, ended the search
 
     @property
     def ok(self) -> bool:
@@ -123,9 +125,14 @@ def solve(spec: ScheduleSpec, travel: TravelFn, params: SolverParams = DEFAULT_P
     for i, j, lag in spec.edges:
         if j not in spec.fixed_start:
             m.add(start[j] >= end[i] + lag)
+    # Deadlines are a lexicographic penalty, not hard constraints: proving that a large
+    # bank cannot meet one ran past every time limit (UNKNOWN), while a soft deadline
+    # always yields a schedule, and its misses are reported for the repair loop.
+    over: dict[int, cp_model.IntVar] = {}
     for i, deadline in spec.deadlines.items():
         if i not in spec.fixed_start:
-            m.add(start[i] <= deadline)
+            over[i] = m.new_int_var(0, spec.horizon, f"over{i}")
+            m.add(over[i] >= start[i] - deadline)
 
     # unit spans
     unit_by_span = {sp.id: spec.fixed_unit.get(sp.id, sp.unit) for sp in spec.spans}
@@ -166,7 +173,11 @@ def solve(spec: ScheduleSpec, travel: TravelFn, params: SolverParams = DEFAULT_P
     # made optimality very hard to prove (95 s on one v0 bank) for no benefit: the
     # engine dispatches as early as the chosen orders allow anyway.
     scale = len(spec.targets) + 1
-    m.minimize(scale * sum(late_terms) + sum(start[i] for i in spec.targets if i not in spec.fixed_start))
+    tie_break = sum(start[i] for i in spec.targets if i not in spec.fixed_start)
+    lateness = scale * sum(late_terms) + tie_break
+    # every second past a deadline outweighs any amount of lateness
+    big = scale * (1 + sum(w for _, w in spec.targets.values())) * (spec.horizon + 1) + 1
+    m.minimize(big * sum(over.values()) + lateness)
 
     # hints: earliest starts ignoring units, and the planner's units
     for i, t in earliest_starts(spec).items():
@@ -184,8 +195,9 @@ def solve(spec: ScheduleSpec, travel: TravelFn, params: SolverParams = DEFAULT_P
     status = solver.solve(m)
     wall = (time.perf_counter() - t0) * 1000
     name = solver.status_name(status)
+    hit_wall = solver.wall_time >= 0.99 * params.max_wall_s and status != cp_model.OPTIMAL
     if status not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
-        return Schedule(status=name, wall_ms=wall)
+        return Schedule(status=name, wall_ms=wall, hit_wall_limit=hit_wall)
     unit_of = {sp_id: u for (sp_id, u), x in assign.items() if solver.value(x)}
     raw = Schedule(
         status=name,
@@ -194,8 +206,11 @@ def solve(spec: ScheduleSpec, travel: TravelFn, params: SolverParams = DEFAULT_P
         unit_of=unit_of,
         objective=solver.objective_value,
         wall_ms=wall,
+        hit_wall_limit=hit_wall,
     )
-    return left_shift(spec, raw, travel)
+    shifted = left_shift(spec, raw, travel)
+    misses = {i: shifted.start[i] - d for i, d in spec.deadlines.items() if shifted.start[i] > d}
+    return dataclasses.replace(shifted, deadline_misses=misses)
 
 
 def left_shift(spec: ScheduleSpec, schedule: Schedule, travel: TravelFn) -> Schedule:
@@ -212,8 +227,9 @@ def left_shift(spec: ScheduleSpec, schedule: Schedule, travel: TravelFn) -> Sche
     for sp in spec.spans:
         by_unit.setdefault(schedule.unit_of[sp.id], []).append(sp)
     for u, spans in by_unit.items():
-        first = min(spans, key=lambda sp: (schedule.start[sp.first], sp.id))
-        if u in spec.unit_origin:
+        pending = [sp for sp in spans if sp.first not in spec.fixed_start]
+        if pending and u in spec.unit_origin:
+            first = min(pending, key=lambda sp: (schedule.start[sp.first], sp.id))
             first_use[first.first] = spec.now + travel(spec.unit_origin[u], first.location)
     start: dict[int, int] = {}
     end: dict[int, int] = {}

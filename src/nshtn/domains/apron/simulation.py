@@ -155,6 +155,10 @@ class ApronScheduler:
                 tsat = _num(belief, "tsat", visit)
                 if tsat is not None:
                     releases[i] = tsat - c9.tsat_before_s
+                ctot = _num(belief, "ctot", visit)
+                if ctot is not None:  # take-off not before the slot window opens (C9)
+                    earliest = ctot - c9.ctot_before_s - self.cfg.traffic.taxi_out_s
+                    releases[i] = max(releases.get(i, earliest), earliest)
             elif a.name == "pushback":
                 deadline = _num(belief, "offblock_deadline", visit)
                 if deadline is not None:
@@ -204,16 +208,12 @@ class ApronScheduler:
             max_wall_s=self.cfg.sim.schedule.max_wall_s,
         )
         schedule = solve(spec, self.travel, params)
-        if schedule.status == "INFEASIBLE" and spec.deadlines:
-            # name the off-block deadlines (C10) that cannot be met, for the repair loop
-            relaxed = solve(dataclasses.replace(spec, deadlines={}), self.travel, params)
-            if relaxed.ok:
-                missed = sorted(
-                    f"{actions[i].args[0]} by {(relaxed.start[i] - d) // 60} min"
-                    for i, d in spec.deadlines.items()
-                    if relaxed.start[i] > d
-                )
-                schedule = dataclasses.replace(schedule, status=f"C10 off-block deadline missed: {', '.join(missed)}")
+        if schedule.ok and schedule.deadline_misses:
+            # the best schedule still misses an off-block deadline (C10): hand over to the repair loop
+            missed = sorted(
+                f"{actions[i].args[0]} by {(late + 59) // 60} min" for i, late in schedule.deadline_misses.items()
+            )
+            schedule = dataclasses.replace(schedule, status=f"C10 off-block deadline missed: {', '.join(missed)}")
         return spec, schedule
 
     def republish(
@@ -232,14 +232,17 @@ class ApronScheduler:
             if a.name != "request_startup" or i in started:
                 continue
             visit = a.args[0]
+            start = schedule.start[i]
             tsat = _num(belief, "tsat", visit)
-            if tsat is None or schedule.start[i] <= tsat + c9.tsat_after_s:
-                continue
-            new_tsat = schedule.start[i]
-            updates[("tsat", visit)] = new_tsat
+            if tsat is not None and start > tsat + c9.tsat_after_s:
+                tsat = start
+                updates[("tsat", visit)] = tsat
+            # the slot is checked against the take-off the schedule implies, whether or not
+            # the TSAT moved (C9 computes take-off as max(now, TSAT) + taxi)
+            takeoff = max(start, tsat if tsat is not None else start) + taxi
             ctot = _num(belief, "ctot", visit)
-            if ctot is not None and not ctot - c9.ctot_before_s <= new_tsat + taxi <= ctot + c9.ctot_after_s:
-                updates[("ctot", visit)] = new_tsat + taxi
+            if ctot is not None and not ctot - c9.ctot_before_s <= takeoff <= ctot + c9.ctot_after_s:
+                updates[("ctot", visit)] = takeoff
         return updates
 
 

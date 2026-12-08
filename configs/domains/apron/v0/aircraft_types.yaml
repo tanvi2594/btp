@@ -1,44 +1,50 @@
-# The four v0 types. Seats are the spec's typical configured values. Everything the
-# spec does not give is a placeholder for the manufacturers' airport-planning data.
+# The four v0 types. Seats are the spec's typical configured values. Minimum turns are
+# the manufacturers' turn-round chart times (references in durations.yaml); anything the
+# public documents do not give stays a placeholder.
 # ICAO aerodrome reference codes: C for the narrow-bodies and the ATR, E for the B787-8.
+# Wake categories (ICAO, by maximum take-off mass; EUROCONTROL Standard Inputs ch. 18,
+# footnote 1): Heavy >= 136 t, Medium 7-136 t.
 types:
   - id: A320N
     name: A320neo
     code: C
+    wake: M
     seats: 180
     wide_body: false
-    hold: bulk
-    belt_loaders: {value: 1, todo: "belt loaders used at once (front and rear hold); airport planning doc"}
+    hold: bulk                # spec: "bulk hold, belt loaders"
+    belt_loaders: {value: 2, todo: "Airbus' A320 chart assumes ULD holds; two belt loaders follow Boeing's 737-8 bulk chart (proxy)"}
     high_loaders: 0
-    catering_trucks: 1
+    catering_trucks: 1        # AIRBUS_A320 5-2-0: one truck, doors 1R then 4R
     own_airstair: false
     hotel_mode: false
     apu: true
     remote_only: false
     allowed_bridges: [single, dual]
-    min_turn_s: {value: 2700, todo: "minimum turnaround; Airbus A320 AC doc turn-round chart"}
+    min_turn_s: 2640          # AIRBUS_A320 5-2-0 full servicing turn round, TRT 44 min (150 pax, 1 bridge)
   - id: B38M
     name: B737-8
     code: C
+    wake: M
     seats: 189
     wide_body: false
     hold: bulk
-    belt_loaders: {value: 1, todo: "belt loaders used at once; Boeing 737 airport planning doc"}
+    belt_loaders: 2           # BOEING_737MAX 5.2.2: "(2) bulk baggage loaders"
     high_loaders: 0
-    catering_trucks: 1
+    catering_trucks: 1        # BOEING_737MAX 5.2.2: "(1) galley service truck"
     own_airstair: false
     hotel_mode: false
     apu: true
     remote_only: false
     allowed_bridges: [single, dual]
-    min_turn_s: {value: 2700, todo: "minimum turnaround; Boeing 737 turn-round chart"}
+    min_turn_s: 2430          # BOEING_737MAX 5.2.2: bridge removed and door closed at about 40.5 min (read from chart)
   - id: AT76
     name: ATR 72-600
     code: C
+    wake: M
     seats: 72
     wide_body: false
     hold: bulk
-    belt_loaders: {value: 1, todo: "loaders for the ATR cargo doors"}
+    belt_loaders: {value: 1, todo: "loaders for the ATR cargo doors; no public ATR turn-round chart found"}
     high_loaders: 0
     catering_trucks: 1
     own_airstair: true
@@ -46,19 +52,20 @@ types:
     apu: {value: false, todo: "APU fitted? ATR uses hotel mode on the ground; confirm per operator"}
     remote_only: true
     allowed_bridges: []
-    min_turn_s: {value: 1500, todo: "minimum turnaround; ATR airport planning doc"}
+    min_turn_s: {value: 1500, todo: "minimum turnaround; no public ATR airport planning chart found"}
   - id: B788
     name: B787-8
     code: E
+    wake: H
     seats: 250
     wide_body: true
     hold: uld
     belt_loaders: 0
-    high_loaders: 2
-    catering_trucks: 2
+    high_loaders: 2           # BOEING_787 5.2.1: forward and aft compartments worked in parallel
+    catering_trucks: 2        # BOEING_787 5.2.1: "(2) galley service trucks"
     own_airstair: false
     hotel_mode: false
     apu: true
     remote_only: false
     allowed_bridges: [dual]
-    min_turn_s: {value: 4500, todo: "minimum turnaround; Boeing 787 turn-round chart"}
+    min_turn_s: 2520          # BOEING_787 5.2.1: chocks off / pushback at about 42 min (read from chart)

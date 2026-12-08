@@ -9,6 +9,7 @@ with the rest of its tail's rotation, and recorded in ``dropped``.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
@@ -21,7 +22,7 @@ from nshtn.core.rules import RuleContext
 from nshtn.core.state import Atom, FluentKey, FluentValue, State
 from nshtn.core.tasks import TaskInstance
 from nshtn.domains.apron.acdm import Departure, sequence
-from nshtn.domains.apron.config import ApronConfig
+from nshtn.domains.apron.config import ApronConfig, Percentiles
 from nshtn.domains.apron.model import UNIT_FLEETS, ApronModel, depot_id
 from nshtn.domains.apron.rules import SPECIAL, c7_stand
 from nshtn.seeding import Streams
@@ -30,6 +31,7 @@ if TYPE_CHECKING:
     from nshtn.domains.apron.turn_time import GroundTimes
 
 BANK = "BANK"
+Z90 = 1.2815515655446004  # standard normal 90th percentile
 MEL_ITEMS = ("autoland", "apu")
 UNIT_PREFIX = {
     "tug": "TUG",
@@ -131,6 +133,7 @@ def _static(cfg: ApronConfig) -> tuple[dict[str, str], list[Atom], dict[FluentKe
             (t.hold == "bulk", "hold_bulk"),
             (t.hold == "uld", "hold_uld"),
             (t.catering_trucks >= 2, "two_caterers"),
+            (t.belt_loaders >= 2, "two_belt_loaders"),
         ):
             if flag:
                 facts.append((fact, t.id))
@@ -159,6 +162,14 @@ def _static(cfg: ApronConfig) -> tuple[dict[str, str], list[Atom], dict[FluentKe
     return objects, facts, fluents
 
 
+def _scheduled_turn(rng: np.random.Generator, pct: Percentiles, floor_s: int) -> int:
+    """Scheduled ground time: lognormal through the 10th and 90th percentiles around the
+    median (EUROCONTROL), never shorter than the minimum turn."""
+    sigma = math.log(pct.p90 / pct.p10) / (2 * Z90)
+    minutes = pct.p50 * math.exp(sigma * float(rng.standard_normal()))
+    return max(floor_s, round(minutes * 60))
+
+
 def _rotation(
     cfg: ApronConfig, rng: np.random.Generator, tail: str, ground: Mapping[str, GroundTimes]
 ) -> list[VisitInfo]:
@@ -183,7 +194,7 @@ def _rotation(
         if kind == "dep":
             nxt = ("arr", t + _uniform_int(rng, tr.away_s.min, tr.away_s.max))
         else:
-            nxt = ("dep", t + min_turn + _uniform_int(rng, tr.turn_slack_s.min, tr.turn_slack_s.max))
+            nxt = ("dep", t + _scheduled_turn(rng, tr.scheduled_turnaround_min[cfg.type(ac_type).wake], min_turn))
         if nxt[1] > tr.end_s:
             break
         events.append(nxt)

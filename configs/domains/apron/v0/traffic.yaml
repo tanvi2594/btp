@@ -39,7 +39,11 @@ overnight_share: {value: 0.4, todo: "share of tails parked overnight on a stand 
 first_arrival_s: {min: {value: 0, todo: "earliest first arrival after window start"}, max: {value: 5400, todo: "latest first arrival"}}
 first_departure_s: {min: {value: 1800, todo: "earliest departure of an overnight tail"}, max: {value: 7200, todo: "latest"}}
 away_s: {min: {value: 5400, todo: "time between a departure and the same tail's next arrival"}, max: {value: 9000, todo: "max"}}
-turn_slack_s: {min: {value: 0, todo: "scheduled ground time above the minimum turn"}, max: {value: 1800, todo: "max"}}
+# Scheduled turnaround (STD - previous STA) by wake category; a lognormal through these
+# percentiles is sampled and floored at the minimum turn (and the plan's critical path).
+scheduled_turnaround_min:
+  M: {p10: 25, p50: 45, p90: 80, source: "EUROCONTROL Standard Inputs for CBA v10.0.2 (Aug 2026), ch. 18, table 18.2: scheduled turnaround 2022, Medium, 10th/50th/90th percentile"}
+  H: {p10: 60, p50: 90, p90: 150, source: "EUROCONTROL Standard Inputs for CBA v10.0.2 (Aug 2026), ch. 18, table 18.2: scheduled turnaround 2022, Heavy, 10th/50th/90th percentile"}
 taxi_in_s: {value: 300, todo: "taxi-in time for in-block estimate"}
 taxi_out_s: {value: 600, todo: "taxi-out time for TSAT and slot checks"}
 load_factor: {min: {value: 0.7, todo: "passenger load factor"}, max: {value: 0.95, todo: "max"}}

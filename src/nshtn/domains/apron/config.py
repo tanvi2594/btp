@@ -85,6 +85,7 @@ class AircraftType(FrozenModel):
     remote_only: bool
     allowed_bridges: list[Literal["single", "dual"]]
     min_turn_s: int
+    wake: Literal["L", "M", "H"]  # ICAO wake turbulence category, used for scheduled-turnaround statistics
 
 
 class AircraftTypes(FrozenModel):
@@ -108,6 +109,13 @@ class Fleet(FrozenModel):
 class Fleets(FrozenModel):
     scaled_counts: bool
     fleets: list[Fleet]
+
+
+class Percentiles(FrozenModel):
+    p10: float
+    p50: float
+    p90: float
+    source: str | None = None
 
 
 class Airline(FrozenModel):
@@ -135,7 +143,7 @@ class Traffic(FrozenModel):
     first_arrival_s: IntRange
     first_departure_s: IntRange
     away_s: IntRange
-    turn_slack_s: IntRange
+    scheduled_turnaround_min: dict[str, Percentiles]  # by wake category: scheduled STD - STA
     taxi_in_s: int
     taxi_out_s: int
     load_factor: FloatRange
@@ -154,12 +162,18 @@ class Traffic(FrozenModel):
 
 
 class DurationEntry(FrozenModel):
+    """Median = ``median_s`` (or ``by_type``), plus 60 * passengers / rate when
+    ``pax_per_min`` gives a rate for the aircraft type (deplaning, boarding)."""
+
     median_s: float
     sigma: float | None = None
     by_type: dict[str, float] = Field(default_factory=dict)
+    pax_per_min: dict[str, float] = Field(default_factory=dict)
+    source: str | None = None
 
 
 class Durations(FrozenModel):
+    references: dict[str, str] = Field(default_factory=dict)
     default_sigma: float
     actions: dict[str, DurationEntry]
 

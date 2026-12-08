@@ -143,7 +143,7 @@ class Engine:
             why=why,
             status=schedule.status,
             objective=schedule.objective,
-            volatile={"wall_ms": schedule.wall_ms},
+            volatile={"wall_ms": schedule.wall_ms, "hit_wall_limit": schedule.hit_wall_limit},
         )
         if not schedule.ok:
             self._stop(f"no feasible schedule ({schedule.status}) after {why}")

@@ -188,3 +188,77 @@ T0 completes in 70% of seeds. The rest miss the C10 off-block deadline by minute
 - **(a)** Calibrate durations and minimum turns first (recommended: it is the root cause).
 - **(b)** Treat C10 misses in T0 as reported delays, not stops, until calibration.
 - **(c)** Widen the C10 margin, a placeholder.
+
+## M3.1: durations calibrated from manufacturer turn-round charts (8 Dec 2026)
+
+Your decision after M3 was to calibrate durations before M4. Sources (all public):
+
+| Key | Document |
+|---|---|
+| `AIRBUS_A320` | Airbus, *A320 Aircraft Characteristics – Airport and Maintenance Planning*, Jul 01/26, §5-2-0 full-servicing turn round (A320-200 and A320neo, 150 pax, one bridge, TRT 44 min) and §5-3-0 outstation (two stairways) |
+| `BOEING_737MAX` | Boeing D6-38A004 Rev K (July 2025), §5.2.2 Turnaround Station: 737-8 |
+| `BOEING_787` | Boeing D6-58333 Rev Q (October 2025), §5.2.1 Turntime Analysis – Turnaround Station: 787-8 (274 pax, one door) |
+| EUROCONTROL | *Standard Inputs for Cost-Benefit Analyses* v10.0.2 (Aug 2026), ch. 18, table 18.2: 2022 scheduled turnaround percentiles |
+
+The Boeing PDFs were downloaded to the session scratchpad with your approval; only the numbers and citations are in the repository. No public ATR 72-600 turn-round chart was found.
+
+### What changed
+
+- **`durations.yaml`.** 28 of 53 duration entries now carry a `source` naming one of the references and the section, e.g. "BOEING_737MAX 5.2.2: unload bulk cargo 13.1 min". The rest stay `{value, todo}` placeholders. A test fails if any entry is neither sourced nor a placeholder, or cites an unlisted reference.
+- **Rates scale with each flight.** Deplaning and boarding are now passengers ÷ the chart's rate: 20 / 18 / 40 pax/min deplaning and 12 / 12 / 25 boarding for the A320neo / 737-8 / 787-8, plus Airbus's 2-min "last pax seating + headcounting". This needed a small extension to the duration entry (`pax_per_min`).
+- **Mapping rules** (documented at the top of the file):
+  - the charts start at t0 = on blocks, engines off, chocks on (Boeing: "0.0"), so those milestones take no time;
+  - vehicle positioning +2 min and removal +1.5 min (Airbus) sit on `position_unit` and `release_unit`, and service actions carry activity time only;
+  - the charts allot no time between the end of boarding and door close, so gate close, load sheet and signature take no time;
+  - one bar covers door close and bridge removal (1.5 min Airbus, 1.0 Boeing).
+- **Proxies, marked as such.** The A320 chart assumes container holds, but the spec says bulk, so A320neo bulk loading uses the 737-8 bulk times. Cleaning in the A320 chart is "available time", so the 737-8's 10.8 min is used.
+- **`aircraft_types.yaml`.** Minimum turns are now the chart times (A320neo 44.0, 737-8 40.5, 787-8 42 min). Wake categories (M/H) are added. Narrow-bodies use **two belt loaders** (Boeing: "(2) bulk baggage loaders").
+- **`traffic.yaml`.** Scheduled ground time is drawn from a lognormal through EUROCONTROL's 2022 scheduled-turnaround percentiles (Medium 25/45/80 min, Heavy 60/90/150), floored at the minimum turn. This replaces the invented `turn_slack_s`.
+- **Domain.**
+  - Two-belt-loader bulk methods (`unload_bulk2`, `load_bulk2`).
+  - The tug is positioned while the doors close, not after.
+  - The critical-path helper now uses a typical passenger load. With zero passengers, the new rate-based durations made the A320 look 2 min faster than it is.
+
+### Calibration result
+
+| Type | Critical path at median durations | Chart turn-round time |
+|---|---|---|
+| A320neo | 43.9 min (was 68) | 44.0 |
+| B737-8 | 41.9 min (was 68) | 40.5 |
+| B787-8 | 43.5 min (was 99) | 42.0 (Boeing overlaps fuelling with boarding; v0 does not without C1 precautions) |
+| ATR 72-600 | 48.5 min | 25.0 (placeholder; no public chart) |
+
+A test keeps the three charted types within 2 min of their charts.
+
+### Scheduler fixes found by the calibrated runs
+
+1. **Hard deadlines made CP-SAT hang.** With larger banks, the solver often could not *prove* that a C10 deadline was unmeetable, and returned UNKNOWN after long runs. Results also stopped being reproducible whenever the wall-clock limit ended a search. Deadlines are now a lexicographic penalty: a schedule always exists, misses are reported by visit and minutes, and the engine still stops on any miss (the hand-off to M4). Solves ended by the wall-clock limit are flagged.
+2. **Left-shift bug.** After a reschedule, a unit's next job could be placed before the unit could travel there from its current location. That produced a "deadline missed" with an empty list. Fixed.
+3. **Slot republishing.** A new CTOT was issued only when the TSAT moved. A start-up inside its TSAT window could still miss the slot window and fail C9 (seed 13). The slot now follows the take-off the schedule implies, and start-up is never scheduled before the slot window opens. Covered by 4 regression tests.
+
+### T0 under the simulator, 20 seeds (calibrated, `scripts/apron_t0_stats.py`)
+
+| Quantity | M3 (placeholders) | M3.1 (calibrated) |
+|---|---|---|
+| Banks completed | 14 / 20 | **18 / 20** |
+| Stops | 6 × C10 miss | 2 × C10 miss (2 and 6 min) |
+| Departures per bank | 10.2 | 11.75 (8–15): shorter turns fit more movements |
+| Median off-block delay vs TOBT | 10.5 min | 8.0 min |
+| Departures more than 15 min late | 34% | 35% |
+| Start-ups in the originally published TSAT window | 33% | 44% |
+| TSAT republications / new slots per bank | 6.6 / 0.7 | 6.6 / 0.85 |
+| Reschedules per bank | 22.8 | 29.4 |
+| CP-SAT solve | median 0.13 s, max 13 s | median 0.51 s, p95 13.5 s, max 45 s; **0** ended by the wall-clock limit |
+| Episode wall time | median 10.7 s | median 51 s, max 397 s |
+| Reproducible (seed 5, run twice) | — | yes |
+| LLM calls | 0 | 0 |
+
+Tests: **215 passed** (211 in the full run, plus the 4 republish tests added during it). ruff and mypy are clean. Placeholders: **93** (was 101).
+
+### What is still uncalibrated, and what it means for M4
+
+- **ATR 72-600.** Every ATR duration and its minimum turn are placeholders. The ATR's critical path (48.5 min) is set by placeholders for airstair, bus boarding, transit check and similar steps.
+- **Not on any chart.** Transit check, start-up approval, pushback, taxi, cones, GPU and PCA connection, and crew boarding. They are placeholders, mostly off the critical path.
+- **Duration spread.** σ = 0.25 is a placeholder. EUROCONTROL gives only whole-turnaround spread.
+- **Delays.** About a third of departures are still more than 15 min late. Much of it is runway sequencing (30 departures/h, a placeholder) and equipment contention on halved v0 fleets, not turnaround length. The two remaining C10 misses are genuine nominal-bank failures, which M4's ladder must handle. They will appear as T0 failures for the static-HTN baseline.
+- **Run time.** Larger banks make episodes slower (median 51 s). The M4 gate (T1–T10 × 20 instances) will take hours of CPU, so M4 should cache episodes or keep CI to a small seed subset.
