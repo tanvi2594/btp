@@ -13,6 +13,7 @@ from pathlib import Path
 
 from nshtn.llm.client import ChatClient, LLMFormatError, LLMSettings, LLMUnavailableError, OpenAICompatibleClient
 from nshtn.llm.prompt import build_messages
+from nshtn.llm.rag import RagSettings, Retrieval
 from nshtn.repair.certificate import FailureCertificate
 from nshtn.repair.proposal import Rejection
 from nshtn.repair.proposers.base import RawProposal
@@ -35,13 +36,18 @@ class LLMProposer:
         self.latency_s = 0.0
         self.format_errors = 0
         self.unavailable = 0
+        rag = settings.rag
+        self.rag = rag if isinstance(rag, RagSettings) else RagSettings.model_validate(rag or {})
+        self._retrieval: Retrieval | None = None
 
     def propose(
         self, ctx: GapContext, feedback: list[Rejection], n: int, certificate: FailureCertificate | None
     ) -> list[RawProposal]:
         if certificate is None or not certificate.ladder_exhausted:
             raise CertificateRequiredError(f"no ladder-exhausted failure certificate for {ctx.task.id}")
-        messages = build_messages(ctx, certificate, feedback, self.settings.prompt)
+        if self.rag.any and self._retrieval is None:
+            self._retrieval = Retrieval.load(self.rag, ctx.domain)
+        messages = build_messages(ctx, certificate, feedback, self.settings.prompt, self._retrieval)
         answers: list[RawProposal] = []
         for _ in range(n):
             self.llm_calls += 1

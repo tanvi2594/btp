@@ -42,6 +42,7 @@ class LLMSettings(FrozenModel):
     json_mode: bool = True
     extra: dict[str, Any] = Field(default_factory=dict)  # extra request fields (e.g. reasoning_effort)
     prompt: PromptLimits = PromptLimits()
+    rag: Any = None  # nshtn.llm.rag.RagSettings (validated by the proposer; kept loose to avoid a cycle)
     log_dir: str = "runs/llm_logs"
 
 

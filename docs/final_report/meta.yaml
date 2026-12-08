@@ -1,0 +1,31 @@
+title: "Adaptive Neuro-Symbolic HTN Planning with LLM-Guided Local Repair"
+subtitle: "Final Report: the final phase of the B.Tech. project (continuation of MCD411)"
+date: "December 2026"
+abbreviations:
+  A-CDM: Airport Collaborative Decision Making
+  BM25: Okapi best-matching ranking function (lexical retrieval)
+  C(t): Relevance closure of a gap task t (candidate action schemas)
+  CP-SAT: Constraint-programming SAT solver (Google OR-Tools)
+  CTOT: Calculated take-off time (departure slot)
+  DPO: Direct Preference Optimisation
+  GPU: Ground power unit
+  GRPO: Group Relative Policy Optimisation
+  GSE: Ground support equipment
+  HTN: Hierarchical Task Network
+  LLM: Large Language Model
+  LVP: Low-visibility procedures
+  MARS: Multiple Apron Ramp System (stands shared by one wide-body or two narrow-bodies)
+  MEL: Minimum Equipment List
+  PCA: Pre-conditioned air
+  RAG: Retrieval-Augmented Generation
+  RL: Reinforcement Learning
+  RRF: Reciprocal-rank fusion
+  RT-PCR: Reverse-Transcription Polymerase Chain Reaction
+  SFT: "Supervised Fine-Tuning (here: behaviour cloning)"
+  STNU: Simple Temporal Network with Uncertainty
+  TF-IDF: "Term frequency - inverse document frequency"
+  TOBT: Target off-block time
+  TPM / TPD: "Tokens per minute / per day (LLM endpoint limits)"
+  TSAT: Target start-up approval time
+  WCHC: Passenger needing a wheelchair to the cabin seat
+  WL: Weisfeiler-Lehman (graph kernel)

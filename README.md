@@ -43,8 +43,15 @@ uv run python scripts/apron_families.py --families T3 T5 --seeds 2
 uv run python scripts/apron_families.py --proposer llm --seeds 5 --workers 1 --out runs/llm_trial.jsonl
 uv run python scripts/summarize_runs.py runs/llm_trial.jsonl --kind llm
 
-# the PDF report (system Python with pypdf; uses Microsoft Edge to print)
-python scripts/build_report.py
+# retrieval, learned methods and RL-1 (see scripts/final_experiments.sh for the whole chain)
+uv run python scripts/apron_families.py --first-seed 5 --seeds 15 --record runs/cases_train --out runs/collect_train.jsonl
+uv run python scripts/build_memory.py
+uv run python scripts/rl.py offline && uv run python scripts/rl.py grpo --epochs 3 && uv run python scripts/rl.py eval
+uv run python scripts/apron_families.py --proposer llm --rag rerank,memory,procedures --learned runs/memory/learned_methods.pkl --seeds 5
+
+# the reports (system Python with matplotlib and pypdf; Microsoft Edge prints the PDF)
+python scripts/make_figures.py && python scripts/build_final_report.py   # docs/report/I16_Final_Report.pdf
+python scripts/build_report.py                                            # the shorter status report
 ```
 
 ## Layout
@@ -55,8 +62,9 @@ python scripts/build_report.py
 | `src/nshtn/schedule/` | CP-SAT scheduler, STNU dynamic-controllability check |
 | `src/nshtn/sim/` | SimPy engine (truth vs belief, hidden values, faults, scripted events) |
 | `src/nshtn/llm/` | OpenAI-compatible client (Groq or a local server), local prompt builder |
+| `src/nshtn/retrieval/` | Relevance closure C(t), BM25/TF-IDF/RRF, WL graph kernel, procedure corpus (RAG-1/2/3) |
+| `src/nshtn/rl/` | RL-1 repair policy: features, policy, SFT/DPO/GRPO, proposer |
 | `src/nshtn/repair/` | Monitor, validator (10 checks), ladder, search, proposers, certificate, splice, controller |
-| `src/nshtn/retrieval/` | Relevance closure C(t) |
 | `src/nshtn/domains/apron/` | Domain C: config models, rules C1–C10, domain, generator, scheduler spec, families |
 | `src/nshtn/domains/warehouse/` | Domain B stub (the core's test domain) |
 | `configs/` | YAML for the apron profile v0, the families and the repair settings |

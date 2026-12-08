@@ -1,0 +1,274 @@
+"""RL-1: train and evaluate the repair policy.
+
+  uv run python scripts/rl.py offline                       # dataset from runs/cases_train, SFT, DPO
+  uv run python scripts/rl.py grpo --epochs 2               # online GRPO on training seeds 5-19
+  uv run python scripts/rl.py eval --seeds 5                # per-gap comparison on test seeds 0-4
+
+Training uses only seeds 5-19 (recorded by apron_families.py --record); evaluation uses
+seeds 0-4. Online steps run whole episodes (no proposer on the last rung: an episode stops at a gap
+bounded search cannot repair) and, at every located gap, roll the policy out in the live
+gap context and score each rollout with the full validator (checks 1-10).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import pickle
+import sys
+import time
+from concurrent.futures import ProcessPoolExecutor
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).parent))
+from apron_families import FAMILIES, _setup
+
+from nshtn.core.actions import GroundAction
+from nshtn.families import load_family
+from nshtn.repair.proposal import Proposal
+from nshtn.repair.recorder import iter_gaps
+from nshtn.repair.search import SearchConfig, gap_rules, search_repairs
+from nshtn.repair.settings import load_repair_settings
+from nshtn.repair.validator import Validator
+from nshtn.retrieval.relevance import relevance_closure
+from nshtn.rl.features import Featurizer
+from nshtn.rl.policy import LinearPolicy, Trajectory
+from nshtn.rl.train import build_dataset, dpo, grpo_update, sft, verdict_reward
+
+OUT = Path("runs/rl")
+GAP_FAMILIES = ["T1", "T3", "T4", "T5", "T6", "T7", "T9", "T10"]  # T2 and T8 have no method gaps
+SYM = ("unit", "engineer")
+
+
+def _policy(path: str | None) -> LinearPolicy:
+    return LinearPolicy() if path in (None, "uniform") else LinearPolicy.load(Path(path))
+
+
+def episode_worker(
+    mode: str, family_id: str, seed: int, weights: dict[str, str], group: int, out: str
+) -> dict[str, Any]:
+    from nshtn.domains.apron.simulation import run_episode
+
+    cfg, domain = _setup()
+    family = load_family(FAMILIES / f"{family_id}.yaml")
+    settings = load_repair_settings()
+    proposer = None  # the gaps are what matter here; no oracle (an episode stops at a gap search cannot repair)
+    fz = Featurizer(domain)
+    policies = {k: _policy(v) for k, v in weights.items()}
+    rng = np.random.default_rng(1000 * seed + sum(map(ord, family_id)))
+    groups: list[list[Trajectory]] = []
+    rows: list[dict[str, Any]] = []
+
+    def on_gap(site: Any, task: Any) -> None:
+        state = site.at_gap
+        goal = domain.task_goal(task)
+        closure = relevance_closure(domain, state, goal, (), settings.closure_depth)
+        ctx = site.gap_context(task, closure, settings.k_max)
+        validator = Validator(site.c.cfg.validator)
+        info = fz.info_from_ctx(ctx)
+
+        def judge(actions: list[GroundAction]) -> tuple[bool, int | None, float]:
+            v = validator.validate(Proposal.of(task.id, actions, "rl"), ctx)
+            return v.admitted, v.first_failed_check, verdict_reward(v)
+
+        if mode == "grpo":
+            pol = policies["current"]
+            group_trajs = []
+            for _ in range(group):
+                t = pol.rollout(fz, info, settings.k_max, rng)
+                if not t.actions:
+                    continue
+                _, _, t.reward = judge(t.actions)
+                t.gap = task.id
+                group_trajs.append(t)
+            groups.append(group_trajs)
+            rows.append({"gap": task.id, "rewards": [t.reward for t in group_trajs]})
+            return
+        # eval: every policy, then bounded search, on the same live gap
+        row: dict[str, Any] = {"family": family_id, "seed": seed, "gap": task.id, "task": task.name}
+        for name, pol in policies.items():
+            t0 = time.perf_counter()
+            tried: set[tuple[str, ...]] = set()
+            first, n_val, hit_at, checks = None, 0, None, []
+            for k in range(group):
+                t = pol.rollout(fz, info, settings.k_max, rng, greedy=(k == 0))
+                key = tuple(map(str, t.actions))
+                if not t.actions or key in tried:
+                    continue
+                tried.add(key)
+                ok, chk, _ = judge(t.actions)
+                n_val += 1
+                checks.append(chk)
+                if first is None:
+                    first = ok
+                if ok:
+                    hit_at = n_val
+                    break
+            row[name] = {
+                "first": bool(first),
+                "any": hit_at is not None,
+                "validations": n_val,
+                "hit_at": hit_at,
+                "checks": checks,
+                "ms": round((time.perf_counter() - t0) * 1000),
+            }
+        t0 = time.perf_counter()
+        validated = [0]
+        verdict_ok = [False]
+
+        def accept(seq: list[GroundAction]) -> bool:
+            validated[0] += 1
+            ok, _, _ = judge(seq)
+            verdict_ok[0] = verdict_ok[0] or ok
+            return ok or validated[0] >= settings.validate_per_rung
+
+        found = search_repairs(
+            domain,
+            state,
+            goal,
+            closure,
+            focus=ctx.extra.get("focus"),
+            symmetric_types=SYM,
+            cfg=SearchConfig(
+                max_len=settings.k_max, node_budget=settings.search.node_budget, wall_s=settings.search.wall_s
+            ),
+            accept=accept,
+            rules=gap_rules(ctx),
+        )
+        row["search"] = {
+            "any": verdict_ok[0],
+            "validations": validated[0],
+            "nodes": found.nodes,
+            "ms": round((time.perf_counter() - t0) * 1000),
+        }
+        rows.append(row)
+
+    t0 = time.perf_counter()
+    try:
+        ep = run_episode(cfg, seed, family=family, domain=domain, proposer=proposer, settings=settings, on_gap=on_gap)
+        status = ep.result.status
+    except LookupError:
+        status = "no_target"
+    except Exception as exc:  # recorded, the batch goes on
+        status = f"error: {type(exc).__name__}: {exc}"[:200]
+    if mode == "grpo" and groups:
+        Path(out).mkdir(parents=True, exist_ok=True)
+        with open(Path(out) / f"{family_id}-{seed}.pkl", "wb") as f:
+            pickle.dump(groups, f)
+    return {
+        "family": family_id,
+        "seed": seed,
+        "status": status,
+        "rows": rows,
+        "wall_s": round(time.perf_counter() - t0),
+    }
+
+
+def cmd_offline(args: argparse.Namespace) -> None:
+    _, domain = _setup()
+    fz = Featurizer(domain)
+    t0 = time.perf_counter()
+    gaps = list(iter_gaps(sorted(Path(args.cases).glob("*.jsonl"))))
+    data = build_dataset(fz, gaps)
+    stats = {
+        "gaps_recorded": len(gaps),
+        "gaps_used": len(data),
+        "expert_trajectories": sum(len(d.expert) for d in data),
+        "rejected_trajectories": sum(len(d.rejected) for d in data),
+        "dpo_pairs": sum(len(d.expert) * len(d.rejected) for d in data),
+        "build_s": round(time.perf_counter() - t0),
+    }
+    print(stats, flush=True)
+    sft_policy, sft_log = sft(data, epochs=args.sft_epochs)
+    sft_policy.save(OUT / "sft.npz")
+    dpo_policy, dpo_log = dpo(data, sft_policy, epochs=args.dpo_epochs)
+    dpo_policy.save(OUT / "dpo.npz")
+    (OUT / "offline_log.json").write_text(json.dumps({"stats": stats, "sft": sft_log, "dpo": dpo_log}, indent=1))
+    print("sft", sft_log[-1], "\ndpo", dpo_log[-1])
+
+
+def cmd_grpo(args: argparse.Namespace) -> None:
+    ref = LinearPolicy.load(OUT / f"{args.init}.npz")
+    current = ref.copy()
+    tag = args.tag
+    current.save(OUT / f"{tag}_epoch0.npz")
+    log = []
+    seeds = range(args.first_seed, args.first_seed + args.seeds)
+    for epoch in range(1, args.epochs + 1):
+        weights = {"current": str(OUT / f"{tag}_epoch{epoch - 1}.npz")}
+        roll = OUT / f"{tag}_rollouts_{epoch}"
+        jobs = [("grpo", f, s, weights, args.group, str(roll)) for f in GAP_FAMILIES for s in seeds]
+        t0 = time.perf_counter()
+        with ProcessPoolExecutor(args.workers) as pool:
+            results = list(pool.map(episode_worker, *zip(*jobs, strict=True)))
+        groups = []
+        for p in sorted(roll.glob("*.pkl")):
+            with open(p, "rb") as f:
+                groups += pickle.load(f)
+        stats = grpo_update(current, groups, ref, lr=args.lr)
+        rewards = [t.reward for g in groups for t in g]
+        entry = {
+            "epoch": epoch,
+            "episodes": len(results),
+            "gaps": len(groups),
+            "rollouts": len(rewards),
+            "mean_reward_before": float(np.mean(rewards)) if rewards else 0.0,
+            "admitted_share_before": float(np.mean([r >= 1.0 for r in rewards])) if rewards else 0.0,
+            **stats,
+            "wall_s": round(time.perf_counter() - t0),
+        }
+        log.append(entry)
+        print(entry, flush=True)
+        current.save(OUT / f"{tag}_epoch{epoch}.npz")
+        (OUT / f"{tag}_log.json").write_text(json.dumps(log, indent=1))
+    current.save(OUT / f"{tag}.npz")
+
+
+def cmd_eval(args: argparse.Namespace) -> None:
+    weights = {"uniform": "uniform", "sft": str(OUT / "sft.npz"), "dpo": str(OUT / "dpo.npz")}
+    for extra in ("grpo", "grpo_sft"):  # appended last: earlier policies see the same random draws
+        if (OUT / f"{extra}.npz").exists():
+            weights[extra] = str(OUT / f"{extra}.npz")
+    seeds = range(args.first_seed, args.first_seed + args.seeds)
+    jobs = [("eval", f, s, weights, args.group, "") for f in GAP_FAMILIES for s in seeds]
+    out = OUT / args.out
+    with ProcessPoolExecutor(args.workers) as pool, out.open("w", encoding="utf-8") as fh:
+        for r in pool.map(episode_worker, *zip(*jobs, strict=True)):
+            for row in r["rows"]:
+                fh.write(json.dumps(row) + "\n")
+            fh.flush()
+            print(r["family"], r["seed"], r["status"], len(r["rows"]), "gaps", r["wall_s"], "s", flush=True)
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    o = sub.add_parser("offline")
+    o.add_argument("--cases", default="runs/cases_train")
+    o.add_argument("--sft-epochs", type=int, default=8)
+    o.add_argument("--dpo-epochs", type=int, default=6)
+    g = sub.add_parser("grpo")
+    g.add_argument("--init", default="dpo")
+    g.add_argument("--epochs", type=int, default=2)
+    g.add_argument("--first-seed", type=int, default=5)
+    g.add_argument("--seeds", type=int, default=15)
+    g.add_argument("--group", type=int, default=8)
+    g.add_argument("--workers", type=int, default=7)
+    g.add_argument("--lr", type=float, default=0.02)
+    g.add_argument("--tag", default="grpo", help="output name prefix")
+    e = sub.add_parser("eval")
+    e.add_argument("--first-seed", type=int, default=0)
+    e.add_argument("--seeds", type=int, default=5)
+    e.add_argument("--group", type=int, default=8)
+    e.add_argument("--workers", type=int, default=7)
+    e.add_argument("--out", default="eval_gaps.jsonl")
+    args = ap.parse_args()
+    OUT.mkdir(parents=True, exist_ok=True)
+    {"offline": cmd_offline, "grpo": cmd_grpo, "eval": cmd_eval}[args.cmd](args)
+
+
+if __name__ == "__main__":
+    main()

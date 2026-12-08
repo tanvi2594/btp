@@ -212,10 +212,19 @@ def relevance_closure(domain, state, task: TaskInstance, blocked: set[Literal], 
 ### c6. Rules (`core/rules.py`, `domains/*/rules.py`)
 
 ```python
-class RuleResult(BaseModel): ok: bool; rule_id: str; message: str = ""
-RuleFn = Callable[[State, GroundAction | None, RuleContext], str | None]   # None = holds, else message
-@RULES.rule("C1", checks=(5, 8), shield=True)            # per-domain registry; Rule(...) returns RuleResult
+class RuleResult(BaseModel):
+    ok: bool
+    rule_id: str
+    message: str = ""
+
+
+RuleFn = Callable[[State, GroundAction | None, RuleContext], str | None]  # None = holds, else message
+
+
+@RULES.rule("C1", checks=(5, 8), shield=True)  # per-domain registry; Rule(...) returns RuleResult
 def c1_fuelling(s, a, ctx) -> str | None: ...
+
+
 # The subject is a plain GroundAction (name and args). A method guard gets GroundAction(task, method args).
 ```
 
@@ -538,6 +547,12 @@ Each entry gives the options and the chosen one. The choice is always the simple
 | A29 | T7's trap (home standby crew) is admitted by check 8 in v0: the inbound delay is known about 1.8 h before the off-block deadline (TOBT + 60 min, C10), so a 90-minute home call-out still meets it | Make the delay known later; change the deadline; keep and report | Keep the family and report the trap as not a trap under v0 timing. When a delay becomes known is an operational fact the spec does not give, so it is a TODO in `T7.yaml` and not invented. The validator's admission is correct for the encoded model. |
 | A30 | Groq refuses a request whose prompt plus answer budget exceed the per-minute token limit (HTTP 413, 8,000 TPM on this key) | Shorten the prompt; lower `max_tokens` for every call; shrink only when refused | Shrink the answer budget on a 413 to what fits (at least 800 tokens) and retry; the prompt (the gap's local context) stays whole. Refusals are logged without the key. |
 | A31 | The key's daily limit on `openai/gpt-oss-120b` (200,000 tokens per day) was spent after T1–T5 of the live run (about 6,000 tokens per repair call) | Wait a day; cut the run; finish on another model of the key | Finish T6–T10 on `openai/gpt-oss-20b` (same prompt, separate quota) and report both models per row. A 429 for a daily limit now ends the call at once (the proposer reports it as unavailable) instead of waiting. A same-model rerun of T6–T10 on 120b is a follow-up. |
+| A32 | RL-1 needs LLM fine-tuning (TRL + LoRA), and the machine has no GPU (AMD integrated graphics, 15 GB) | Fine-tune a tiny model on the CPU; rent a GPU; a CPU-sized policy with the same data, reward and split | A log-linear repair policy over shielded, role-abstracted action features, trained with SFT, DPO and GRPO in NumPy (`nshtn/rl/`). The LLM fine-tuning stays the plan for a GPU and reuses the recorded data, the reward (A4) and the seed split. |
+| A33 | RAG-2's WL kernel is specified on GraKeL, and the dense retriever on a local embedding model | Add the dependencies and a model download; write the kernel; lexical only | The WL subtree kernel is written out (about 30 lines, `retrieval/graph.py`); the dense side is a TF-IDF vector space behind the same interface, since no embedding model is installed and the LLM endpoint serves none. |
+| A34 | RAG-3 needs a procedure corpus, and real manuals (ground handling, MEL) are licensed | Paraphrase real manuals; leave check 9 off; a corpus written from the encoded model | A synthetic corpus of 20 clauses restating the encoded rules and repair procedures (`procedures.yaml`, marked SYNTHETIC). Check 9 is computed by the system from the clauses covering each action, not from the proposer's citations, so it applies to every proposer. |
+| A35 | Learned methods in the domain would also be used by ordinary replanning and the initial plan, bypassing validation | Validate every replan; keep learned methods out of replanning | Learned methods enter only through ladder rung 2, where every grounding is validated with all checks; the controller's replanning, gap location and the initial plan use the encoded library only. |
+| A36 | Training and test data for RAG-2, the compiler and RL-1 | Cross-validation; a fixed split | Seeds 5-19 train (recorded with the reference proposer), seeds 0-4 test, the same instances as the live LLM run. RL training and evaluation episodes run without the oracle: the gaps are what matters, and an episode then stops at a gap search cannot repair. |
+| A37 | A same-model test of retrieval with the LLM must fit the daily token quota | All families, default ladder; fewer families and a call cap | qwen3.8-27b (its own quota) on T5 and T6, the families that need the last rung, with and without RAG-1/2/3, both capped at 3 calls per gap at level 0; plus gpt-oss-20b on T6 with retrieval, against its own result without. |
 
 ---
 

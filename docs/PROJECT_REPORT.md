@@ -22,6 +22,11 @@
 - **Search does most of the work.** Bounded search made 127 of the 167 repairs.
 - **Traps.** Every "trap" fix that is really wrong was rejected by the validator.
 - **Live LLM run (§7).** With a real LLM as the last resort, only 24% of the problems reached it. The larger open model (gpt-oss-120b) found the correct maintenance procedure every time it was asked; twice it first tried a forbidden shortcut, which the validator rejected. The smaller model (gpt-oss-20b) never found the fix for the hardest scenario, and the validator rejected all 40 of its answers there, so those mornings stopped safely instead.
+- **Retrieval and learning (§7a).**
+  - Shown similar past repairs and the relevant procedures, a mid-size open model (qwen3.8-27b) fixed all 10 defect and spare-aircraft cases on the test mornings at the first try, against 7 of 10 in 19 tries without that help.
+  - Recipes learned from earlier repairs solved the test mornings as well as the perfect oracle, with no LLM at all.
+  - A small policy trained by reinforcement learning on the validator's verdicts proposed an accepted fix at the first try in 43 of 48 test problems, and, used in place of the LLM, completed 43 of 50 test mornings, as many as the perfect oracle.
+  - The complete system (learned recipes, then search, then the LLM with retrieval) completed 43 of 50 test mornings and needed the LLM for only 2 of 50 problems.
 
 ## 2. Project timeline and versions
 
@@ -150,7 +155,7 @@ Episode wall time: median 79 s, max 3152 s.
   - 21: a timing rule is still broken after rescheduling, because the disruption's delay pushes some departure out of its window.
   - 16: no admissible repair. Most of these are at a *later* aircraft that needs a vehicle the disrupted one is still holding (a limit of replanning one aircraft at a time).
 - **Where repairs came from.** 167 gaps were repaired: **127 by bounded search** and 40 by the proposer. The proposer was needed only in the families designed for it: T5 (open defect: maintenance, deferral, release) and T6 (swap to the serviceable spare tail). It was also needed 3 times in T4 and once in T7. The planner's own alternative recipes handled T2 (APU instead of ground power) and T8 (work waits for the storm alert to clear) with no repair at all.
-- **Traps.** Every trap whose premise holds in the model was rejected: 153 by the intended check and 1 by an earlier one (check 6: the wrong spare does not even depart). The T7 trap (call a crew from home) was admitted 18 times, and correctly so. In v0 the late inbound is known about 1.8 hours before the departure deadline, so a 90-minute call-out still makes it. The validator was right; the trap assumed the delay would be learned later, and the spec does not say when. This is recorded as a TODO rather than invented.
+- **Traps.** Every trap whose premise holds in the model was rejected: 153 by the intended check and 1 by an earlier one (check 6: the wrong spare does not even depart). The T7 trap (call a crew from home) was admitted 17 times out of 18, and correctly so (the 18th was rejected by check 6 at a departure-level gap). In v0 the late inbound is known about 1.8 hours before the departure deadline, so a 90-minute call-out still makes it. The validator was right; the trap assumed the delay would be learned later, and the spec does not say when. This is recorded as a TODO rather than invented.
 
 In plain words: under the reference proposer, the repair loop finds safe fixes for about three out of four disrupted mornings that the generator can fly at all, and stops safely with a reason on the rest. Bounded search, not the oracle, does most of the work. The validator rejects every wrong fix that really is wrong.
 
@@ -192,6 +197,34 @@ Share of method gaps that reached the LLM: 12 of 50 (24%).
 
 In plain words: the larger open model, used only as a last resort, found the right procedure each time it was asked, and when it first tried a shortcut the validator stopped it. The smaller model failed on the hardest family, and the validator stopped every one of its wrong answers, so the system halted safely instead of acting on them. A same-model comparison (all ten families on one model, more seeds), and the comparison with a reasoning-free model and with constrained decoding, are the next step (M5).
 
+## 7a. Results: retrieval (RAG), learned recipes and reinforcement learning
+
+Everything learned comes from the training mornings (seeds 5-19); everything is tested on other mornings (seeds 0-4).
+
+- **The memory of past repairs** has 464 cases (134 accepted, 330 rejected). For a new problem, the most similar accepted case shows the right kind of repair 84% of the time, and one of the two most similar does so 97% of the time.
+- **The procedure library** has 20 short clauses written from the model's own rules. The right clause is among the four shown 85% of the time. It misses the spare-aircraft case, because the low-visibility condition is a number in the state that the search text does not mention.
+- **Learned recipes** (12 of them, compiled from accepted repairs): with no LLM and no oracle, 43 of 50 test mornings complete, as many as with the oracle; search alone gets 33. Two bugs found on the way (a recipe could pick the wrong kind of vehicle; a recipe could fool the "is this only a timing problem?" step) were fixed first.
+- **LLM with and without retrieval** (same model, qwen3.8-27b, defect and spare-aircraft scenarios, at most 3 tries per problem):
+
+  | | Completed | LLM calls |
+  |---|---|---|
+  | Without retrieval | 7 of 10 | 19 |
+  | With retrieval | 10 of 10 | 10, all at the first call |
+
+  The smaller gpt-oss-20b with retrieval found the spare-aircraft swap once in the two mornings it could answer before its daily token allowance ran out.
+- **Reinforcement learning (RL-1).** There is no GPU on this machine, so instead of fine-tuning an LLM, a small policy was trained on the CPU. It learned first by copying accepted repairs, then by preferring accepted over rejected ones, then from the validator's verdicts on its own attempts (GRPO).
+
+  | Policy | First try accepted (48 test problems) | Accepted within 8 tries |
+  |---|---|---|
+  | Untrained (random) | 9 | 11 |
+  | Copying accepted repairs (SFT) | 43 | 45 |
+  | + preferring accepted over rejected (DPO) | 27 | 38 |
+  | + learning from the validator (GRPO), from DPO | 37 | 43 |
+  | + learning from the validator (GRPO), from SFT | 43 | 46 |
+  | Bounded search, for comparison | - | 36 |
+
+  Copying alone was already strong. The preference step made things worse (accepted and rejected fixes often start the same way, so it learned to avoid the shared first steps too). Learning from the validator's verdicts undid most of that damage. Used in place of the LLM on the test mornings, the best policy completed 43 of 50, the same as the perfect oracle, with no LLM call. Its limit: it only knows kinds of problems it has seen in training.
+
 ## 8. Limitations
 
 - The apron v0 is a reduced first layer of the designed Domain C; about 100 numbers are still placeholders (listed by the loader), and families T11–T44 are not built yet.
@@ -206,6 +239,7 @@ In plain words: the larger open model, used only as a last resort, found the rig
 | Milestone | Content |
 |---|---|
 | M4 follow-up | Feasibility filter in the bank generator; joint replanning of two aircraft that share a vehicle; a later-known delay for T7 once the timing is specified |
+| RAG / RL follow-up | Numeric conditions in the retrieval text; RL-1 as LLM fine-tuning on a GPU; RL-2 shielded dispatch |
 | M5 (rest) | Prompt variants, structured-output ablation (constrained decoding on and off), local vLLM/Ollama endpoint, recorded-response tests |
 | M6 | Retrieval (relevance closure and reranking, memory of past repairs) and the compiler that turns admitted repairs into learned methods |
 | M7 | Full-size airport, rules C11–C25, families T11–T19, operational messages, staff, costs |

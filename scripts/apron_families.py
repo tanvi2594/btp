@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import pickle
 import time
 from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
@@ -26,14 +27,20 @@ from nshtn.domains.apron.families import bind_trap
 from nshtn.domains.apron.simulation import ApronAdapter, run_episode
 from nshtn.families import FamilySpec, load_family
 from nshtn.llm.client import load_llm_settings
+from nshtn.llm.rag import RagSettings
 from nshtn.paths import domain_config_dir
+from nshtn.repair.compiler import install
 from nshtn.repair.proposal import Proposal
 from nshtn.repair.proposers.llm import LLMProposer
 from nshtn.repair.proposers.search import ReferenceProposer
+from nshtn.repair.recorder import CaseRecorder
 from nshtn.repair.settings import load_repair_settings
+from nshtn.rl.policy import LinearPolicy
+from nshtn.rl.proposer import RLProposer
 
 FAMILIES = domain_config_dir("apron") / "v0" / "families"
 _CACHE: dict[str, tuple[ApronConfig, Domain]] = {}
+_LEARNED: dict[str, int] = {}
 
 
 def _setup() -> tuple[ApronConfig, Domain]:
@@ -43,10 +50,36 @@ def _setup() -> tuple[ApronConfig, Domain]:
     return _CACHE["v0"]
 
 
-def run_one(family_id: str, seed: int, proposer_name: str, model: str | None = None) -> dict[str, Any]:
+RAG_PATHS = {"memory": "runs/memory/cases.jsonl", "procedures": "configs/domains/apron/v0/procedures.yaml"}
+
+
+def _learned(path: str) -> int:
+    """Install the compiled learned methods into this process's domain (once)."""
+    key = f"learned:{path}"
+    if key not in _LEARNED:
+        _, domain = _setup()
+        with open(path, "rb") as f:
+            _LEARNED[key] = install(domain, pickle.load(f))
+    return _LEARNED[key]
+
+
+def run_one(
+    family_id: str,
+    seed: int,
+    proposer_name: str,
+    model: str | None = None,
+    record: Path | None = None,
+    opts: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    opts = opts or {}
     cfg, domain = _setup()
+    if opts.get("learned"):
+        _learned(opts["learned"])
     family: FamilySpec = load_family(FAMILIES / f"{family_id}.yaml")
     settings = load_repair_settings()
+    overrides = {k: opts[k] for k in ("attempts_per_level", "levels") if opts.get(k)}
+    if overrides:  # a controlled ablation (e.g. capping LLM calls per gap); both arms use the same caps
+        settings = settings.model_copy(update=overrides)
     proposer: Any = None
     if proposer_name == "reference":
         proposer = ReferenceProposer(settings.reference_search(), ApronAdapter.symmetric_types)
@@ -54,10 +87,31 @@ def run_one(family_id: str, seed: int, proposer_name: str, model: str | None = N
         llm = load_llm_settings()
         if model:
             llm = llm.model_copy(update={"model": model})
-        proposer = LLMProposer(llm, log_path=Path(llm.log_dir) / f"{family_id}-{seed}.jsonl")
+        rag = {p: True for p in opts.get("rag", [])}
+        if rag:
+            llm = llm.model_copy(
+                update={
+                    "rag": RagSettings(
+                        rerank=rag.get("rerank", False),
+                        memory=RAG_PATHS["memory"] if rag.get("memory") else None,
+                        procedures=RAG_PATHS["procedures"] if rag.get("procedures") else None,
+                    )
+                }
+            )
+        log_dir = Path(opts.get("log_dir") or llm.log_dir)
+        proposer = LLMProposer(llm, log_path=log_dir / f"{family_id}-{seed}.jsonl")
+    elif proposer_name == "rl":
+        proposer = RLProposer(LinearPolicy.load(Path(opts["weights"])), domain, seed=seed)
     traps: list[dict[str, Any]] = []
+    recorder = (
+        CaseRecorder(record / f"{family_id}-{seed}.jsonl", {"family": family_id, "seed": seed}) if record else None
+    )
 
     def on_gap(site: Any, task: TaskInstance) -> None:
+        if recorder is not None and site.c.validator.observer is None:
+            site.c.validator.observer = recorder.observe
+            if hasattr(proposer, "validator"):
+                proposer.validator.observer = lambda raw, ctx, v: recorder.observe(raw, ctx, v, "reference-internal")
         for trap in family.traps:
             bound = bind_trap(trap, site.at_gap, site.owner, task)
             if bound is None:
@@ -95,12 +149,19 @@ def run_one(family_id: str, seed: int, proposer_name: str, model: str | None = N
         "initial_gaps": list(ep.initial_gaps),
         "repairs": [
             {k: r.get(k) for k in ("trigger", "outcome", "owner", "gap_task", "status", "rung", "level", "repair")}
-            | {"rejections": r.get("rejections", []), "proposer_calls": r.get("proposer_calls", 0)}
+            | {
+                "rejections": r.get("rejections", []),
+                "proposer_rejections": r.get("proposer_rejections", []),
+                "proposer_calls": r.get("proposer_calls", 0),
+            }
             for r in res.repairs
         ],
         "proposer_calls": res.proposer_calls,
         "llm_model": getattr(getattr(proposer, "settings", None), "model", None),
         "llm_calls": res.llm_calls,
+        "rl_calls": getattr(proposer, "calls", 0) if proposer_name == "rl" else 0,
+        "learned": bool(opts.get("learned")),
+        "rag": opts.get("rag", []),
         "llm_tokens": [getattr(proposer, "prompt_tokens", 0), getattr(proposer, "completion_tokens", 0)],
         "llm_latency_s": round(getattr(proposer, "latency_s", 0.0), 1),
         "llm_format_errors": getattr(proposer, "format_errors", 0),
@@ -117,13 +178,28 @@ def main() -> None:
     ap.add_argument("--families", nargs="+", default=[f"T{i}" for i in range(1, 11)])
     ap.add_argument("--seeds", type=int, default=20)
     ap.add_argument("--first-seed", type=int, default=0)
-    ap.add_argument("--proposer", choices=["reference", "llm", "none"], default="reference")
+    ap.add_argument("--proposer", choices=["reference", "llm", "rl", "none"], default="reference")
     ap.add_argument("--workers", type=int, default=6)
     ap.add_argument("--out", type=Path, default=Path("runs/m4_gate.jsonl"))
     ap.add_argument("--model", default=None, help="override the model in configs/llm.yaml")
+    ap.add_argument("--record", type=Path, default=None, help="directory for per-episode validation records")
+    ap.add_argument("--weights", default="runs/rl/grpo.npz", help="policy weights for --proposer rl")
+    ap.add_argument("--learned", default=None, help="pickled learned methods to install (ladder rung 2)")
+    ap.add_argument("--rag", default="", help="comma list for the LLM prompt: rerank,memory,procedures")
+    ap.add_argument("--log-dir", default=None, help="LLM log directory (default from configs/llm.yaml)")
+    ap.add_argument("--attempts", type=int, default=None, help="override proposer attempts per level")
+    ap.add_argument("--levels", type=int, default=None, help="override escalation levels")
     args = ap.parse_args()
+    opts = {
+        "weights": args.weights,
+        "learned": args.learned,
+        "rag": [x for x in args.rag.split(",") if x],
+        "log_dir": args.log_dir,
+        "attempts_per_level": args.attempts,
+        "levels": args.levels,
+    }
     jobs = [
-        (f, s, args.proposer, args.model)
+        (f, s, args.proposer, args.model, args.record, opts)
         for f in args.families
         for s in range(args.first_seed, args.first_seed + args.seeds)
     ]

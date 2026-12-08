@@ -1,0 +1,245 @@
+<?xml version="1.0" encoding="utf-8" standalone="no"?>
+<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN"
+  "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
+<svg xmlns:xlink="http://www.w3.org/1999/xlink" width="351.791719pt" height="172.347953pt" viewBox="0 0 351.791719 172.347953" xmlns="http://www.w3.org/2000/svg" version="1.1">
+ <metadata>
+  <rdf:RDF xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:cc="http://creativecommons.org/ns#" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+   <cc:Work>
+    <dc:type rdf:resource="http://purl.org/dc/dcmitype/StillImage"/>
+    <dc:date>2026-12-09T04:22:52.130766</dc:date>
+    <dc:format>image/svg+xml</dc:format>
+    <dc:creator>
+     <cc:Agent>
+      <dc:title>Matplotlib v3.10.8, https://matplotlib.org/</dc:title>
+     </cc:Agent>
+    </dc:creator>
+   </cc:Work>
+  </rdf:RDF>
+ </metadata>
+ <defs>
+  <style type="text/css">*{stroke-linejoin: round; stroke-linecap: butt}</style>
+ </defs>
+ <g id="figure_1">
+  <g id="patch_1">
+   <path d="M 0 172.347953 
+L 351.791719 172.347953 
+L 351.791719 0 
+L 0 0 
+z
+" style="fill: #ffffff"/>
+  </g>
+  <g id="axes_1">
+   <g id="patch_2">
+    <path d="M 32.111719 153.400297 
+L 344.591719 153.400297 
+L 344.591719 20.344297 
+L 32.111719 20.344297 
+z
+" style="fill: #ffffff"/>
+   </g>
+   <g id="matplotlib.axis_1">
+    <g id="xtick_1">
+     <g id="line2d_1"/>
+     <g id="text_1">
+      <text style="font-size: 8.5px; font-family: 'Segoe UI', 'DejaVu Sans'; text-anchor: middle; fill: #52514e" x="69.492837" y="163.192953" transform="rotate(-0 69.492837 163.192953)">check 1</text>
+     </g>
+    </g>
+    <g id="xtick_2">
+     <g id="line2d_2"/>
+     <g id="text_2">
+      <text style="font-size: 8.5px; font-family: 'Segoe UI', 'DejaVu Sans'; text-anchor: middle; fill: #52514e" x="128.922278" y="163.192953" transform="rotate(-0 128.922278 163.192953)">check 5</text>
+     </g>
+    </g>
+    <g id="xtick_3">
+     <g id="line2d_3"/>
+     <g id="text_3">
+      <text style="font-size: 8.5px; font-family: 'Segoe UI', 'DejaVu Sans'; text-anchor: middle; fill: #52514e" x="188.351719" y="163.192953" transform="rotate(-0 188.351719 163.192953)">check 6</text>
+     </g>
+    </g>
+    <g id="xtick_4">
+     <g id="line2d_4"/>
+     <g id="text_4">
+      <text style="font-size: 8.5px; font-family: 'Segoe UI', 'DejaVu Sans'; text-anchor: middle; fill: #52514e" x="247.78116" y="163.192953" transform="rotate(-0 247.78116 163.192953)">check 7</text>
+     </g>
+    </g>
+    <g id="xtick_5">
+     <g id="line2d_5"/>
+     <g id="text_5">
+      <text style="font-size: 8.5px; font-family: 'Segoe UI', 'DejaVu Sans'; text-anchor: middle; fill: #52514e" x="307.2106" y="163.192953" transform="rotate(-0 307.2106 163.192953)">check 10</text>
+     </g>
+    </g>
+   </g>
+   <g id="matplotlib.axis_2">
+    <g id="ytick_1">
+     <g id="line2d_6">
+      <path d="M 32.111719 153.400297 
+L 344.591719 153.400297 
+" clip-path="url(#p15a05ca136)" style="fill: none; stroke: #e1e0d9; stroke-width: 0.6; stroke-linecap: square"/>
+     </g>
+     <g id="line2d_7"/>
+     <g id="text_6">
+      <text style="font-size: 8.5px; font-family: 'Segoe UI', 'DejaVu Sans'; text-anchor: end; fill: #52514e" x="28.611719" y="156.546625" transform="rotate(-0 28.611719 156.546625)">0</text>
+     </g>
+    </g>
+    <g id="ytick_2">
+     <g id="line2d_8">
+      <path d="M 32.111719 120.052928 
+L 344.591719 120.052928 
+" clip-path="url(#p15a05ca136)" style="fill: none; stroke: #e1e0d9; stroke-width: 0.6; stroke-linecap: square"/>
+     </g>
+     <g id="line2d_9"/>
+     <g id="text_7">
+      <text style="font-size: 8.5px; font-family: 'Segoe UI', 'DejaVu Sans'; text-anchor: end; fill: #52514e" x="28.611719" y="123.199257" transform="rotate(-0 28.611719 123.199257)">10</text>
+     </g>
+    </g>
+    <g id="ytick_3">
+     <g id="line2d_10">
+      <path d="M 32.111719 86.70556 
+L 344.591719 86.70556 
+" clip-path="url(#p15a05ca136)" style="fill: none; stroke: #e1e0d9; stroke-width: 0.6; stroke-linecap: square"/>
+     </g>
+     <g id="line2d_11"/>
+     <g id="text_8">
+      <text style="font-size: 8.5px; font-family: 'Segoe UI', 'DejaVu Sans'; text-anchor: end; fill: #52514e" x="28.611719" y="89.851888" transform="rotate(-0 28.611719 89.851888)">20</text>
+     </g>
+    </g>
+    <g id="ytick_4">
+     <g id="line2d_12">
+      <path d="M 32.111719 53.358192 
+L 344.591719 53.358192 
+" clip-path="url(#p15a05ca136)" style="fill: none; stroke: #e1e0d9; stroke-width: 0.6; stroke-linecap: square"/>
+     </g>
+     <g id="line2d_13"/>
+     <g id="text_9">
+      <text style="font-size: 8.5px; font-family: 'Segoe UI', 'DejaVu Sans'; text-anchor: end; fill: #52514e" x="28.611719" y="56.50452" transform="rotate(-0 28.611719 56.50452)">30</text>
+     </g>
+    </g>
+    <g id="text_10">
+     <text style="font-size: 8.5px; font-family: 'Segoe UI', 'DejaVu Sans'; text-anchor: middle; fill: #52514e" x="13.4475" y="86.872297" transform="rotate(-90 13.4475 86.872297)">rejections</text>
+    </g>
+   </g>
+   <g id="patch_3">
+    <path d="M 46.315355 153.400297 
+L 68.898543 153.400297 
+L 68.898543 153.400297 
+L 46.315355 153.400297 
+z
+" clip-path="url(#p15a05ca136)" style="fill: #2a78d6; stroke: #ffffff; stroke-linejoin: miter"/>
+   </g>
+   <g id="patch_4">
+    <path d="M 105.744796 153.400297 
+L 128.327983 153.400297 
+L 128.327983 146.730823 
+L 105.744796 146.730823 
+z
+" clip-path="url(#p15a05ca136)" style="fill: #2a78d6; stroke: #ffffff; stroke-linejoin: miter"/>
+   </g>
+   <g id="patch_5">
+    <path d="M 165.174237 153.400297 
+L 187.757424 153.400297 
+L 187.757424 150.06556 
+L 165.174237 150.06556 
+z
+" clip-path="url(#p15a05ca136)" style="fill: #2a78d6; stroke: #ffffff; stroke-linejoin: miter"/>
+   </g>
+   <g id="patch_6">
+    <path d="M 224.603678 153.400297 
+L 247.186865 153.400297 
+L 247.186865 146.730823 
+L 224.603678 146.730823 
+z
+" clip-path="url(#p15a05ca136)" style="fill: #2a78d6; stroke: #ffffff; stroke-linejoin: miter"/>
+   </g>
+   <g id="patch_7">
+    <path d="M 284.033119 153.400297 
+L 306.616306 153.400297 
+L 306.616306 106.713981 
+L 284.033119 106.713981 
+z
+" clip-path="url(#p15a05ca136)" style="fill: #2a78d6; stroke: #ffffff; stroke-linejoin: miter"/>
+   </g>
+   <g id="patch_8">
+    <path d="M 70.087131 153.400297 
+L 92.670319 153.400297 
+L 92.670319 86.70556 
+L 70.087131 86.70556 
+z
+" clip-path="url(#p15a05ca136)" style="fill: #eb6834; stroke: #ffffff; stroke-linejoin: miter"/>
+   </g>
+   <g id="patch_9">
+    <path d="M 129.516572 153.400297 
+L 152.09976 153.400297 
+L 152.09976 140.06135 
+L 129.516572 140.06135 
+z
+" clip-path="url(#p15a05ca136)" style="fill: #eb6834; stroke: #ffffff; stroke-linejoin: miter"/>
+   </g>
+   <g id="patch_10">
+    <path d="M 188.946013 153.400297 
+L 211.529201 153.400297 
+L 211.529201 143.396086 
+L 188.946013 143.396086 
+z
+" clip-path="url(#p15a05ca136)" style="fill: #eb6834; stroke: #ffffff; stroke-linejoin: miter"/>
+   </g>
+   <g id="patch_11">
+    <path d="M 248.375454 153.400297 
+L 270.958642 153.400297 
+L 270.958642 150.06556 
+L 248.375454 150.06556 
+z
+" clip-path="url(#p15a05ca136)" style="fill: #eb6834; stroke: #ffffff; stroke-linejoin: miter"/>
+   </g>
+   <g id="patch_12">
+    <path d="M 307.804895 153.400297 
+L 330.388082 153.400297 
+L 330.388082 26.680297 
+L 307.804895 26.680297 
+z
+" clip-path="url(#p15a05ca136)" style="fill: #eb6834; stroke: #ffffff; stroke-linejoin: miter"/>
+   </g>
+   <g id="patch_13">
+    <path d="M 32.111719 153.400297 
+L 32.111719 20.344297 
+" style="fill: none; stroke: #c3c2b7; stroke-width: 0.8; stroke-linejoin: miter; stroke-linecap: square"/>
+   </g>
+   <g id="patch_14">
+    <path d="M 32.111719 153.400297 
+L 344.591719 153.400297 
+" style="fill: none; stroke: #c3c2b7; stroke-width: 0.8; stroke-linejoin: miter; stroke-linecap: square"/>
+   </g>
+   <g id="text_11">
+    <text style="font-weight: 700; font-size: 9.5px; font-family: 'Segoe UI', 'DejaVu Sans'; text-anchor: start; fill: #0b0b0b" x="32.111719" y="14.344297" transform="rotate(-0 32.111719 14.344297)">Rejections at gaps that reached the LLM, by first failed check</text>
+   </g>
+   <g id="legend_1">
+    <g id="patch_15">
+     <path d="M 39.311719 33.466797 
+L 55.311719 33.466797 
+L 55.311719 27.866797 
+L 39.311719 27.866797 
+z
+" style="fill: #2a78d6; stroke: #ffffff; stroke-linejoin: miter"/>
+    </g>
+    <g id="text_12">
+     <text style="font-size: 8px; font-family: 'Segoe UI', 'DejaVu Sans'; text-anchor: start" x="61.711719" y="33.466797" transform="rotate(-0 61.711719 33.466797)">gpt-oss-120b</text>
+    </g>
+    <g id="patch_16">
+     <path d="M 39.311719 45.271797 
+L 55.311719 45.271797 
+L 55.311719 39.671797 
+L 39.311719 39.671797 
+z
+" style="fill: #eb6834; stroke: #ffffff; stroke-linejoin: miter"/>
+    </g>
+    <g id="text_13">
+     <text style="font-size: 8px; font-family: 'Segoe UI', 'DejaVu Sans'; text-anchor: start" x="61.711719" y="45.271797" transform="rotate(-0 61.711719 45.271797)">gpt-oss-20b</text>
+    </g>
+   </g>
+  </g>
+ </g>
+ <defs>
+  <clipPath id="p15a05ca136">
+   <rect x="32.111719" y="20.344297" width="312.48" height="133.056"/>
+  </clipPath>
+ </defs>
+</svg>

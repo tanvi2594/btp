@@ -16,6 +16,7 @@ from nshtn.core.actions import ActionSchema
 from nshtn.core.domain import Domain
 from nshtn.core.state import Literal
 from nshtn.llm.client import PromptLimits
+from nshtn.llm.rag import Retrieval
 from nshtn.repair.certificate import FailureCertificate
 from nshtn.repair.proposal import Rejection
 from nshtn.repair.search import gap_rules
@@ -29,7 +30,8 @@ A symbolic validator decides; it rejects a proposal at the first check it fails:
 1 format, 2 the repair is for the given task id, 3 known actions, 4 rules hold in the current state,
 5 the actions are executable in order (every precondition true when the action runs),
 6 the task's goal holds afterwards, 7 nothing completed or recorded is undone,
-8 the schedule still meets the off-block deadlines, 10 the rest of the plan can still be carried out.
+8 the schedule still meets the off-block deadlines, 9 every action is covered by a procedure in force,
+10 the rest of the plan can still be carried out.
 Prefer the cheapest safe repair. Never undo completed work, never break a rule, never shortcut a safety step.
 Answer with one JSON object and nothing else:
 {{"task_id": "<the task id>", "actions": [{{"name": "<action>", "args": ["<object>", ...]}}],
@@ -167,8 +169,16 @@ def build_messages(
     certificate: FailureCertificate,
     feedback: list[Rejection],
     limits: PromptLimits,
+    retrieval: Retrieval | None = None,
 ) -> list[dict[str, str]]:
-    actions = select_actions(ctx, limits.max_actions)
+    memory_lines: list[str] = []
+    procedure_lines: list[str] = []
+    if retrieval is not None:
+        memory_lines, must = retrieval.memory_section(ctx)
+        procedure_lines = retrieval.procedure_section(ctx)
+        actions = retrieval.rerank(ctx, select_actions(ctx, 10_000), limits.max_actions, must)
+    else:
+        actions = select_actions(ctx, limits.max_actions)
     objects = select_objects(ctx, actions, limits.max_objects_per_type)
     facts = select_facts(ctx, objects, limits.max_facts)
     tried = [f"- {m.method_id}: {m.reason}" for m in certificate.methods_tried[:8]] or ["- no encoded method applies"]
@@ -190,6 +200,7 @@ def build_messages(
         "COMPLETED WORK AND RECORDS (must not be undone):",
         *(f"- {p}" for p in protected_facts(ctx) or ["(none)"]),
     ]
+    sections += procedure_lines + memory_lines
     if feedback:
         sections += ["EARLIER PROPOSALS WERE REJECTED:", *(f"- {r.feedback()}" for r in feedback)]
     sections.append(f'Answer with the JSON object only; use "task_id": {json.dumps(ctx.task.id)}.')

@@ -12,4 +12,4 @@ max_repairs: 20           # repairs per episode before stopping
 reference:                # exhaustive reference proposer: whole library, large budget
   node_budget: 200000
   wall_s: 600.0          # an oracle: each candidate it tries pays for a full check-10 replan
-check9: false             # rule grounding needs the procedure corpus (M10)
+check9: true              # grounding in the domain's procedure corpus (RAG-3), where it has one

@@ -1,0 +1,244 @@
+# Procedure corpus for RAG-3 and validator check 9 (Domain C, apron v0).
+#
+# SYNTHETIC: every clause restates what the encoded model already says (rules C1-C10 in
+# domains/apron/rules.py, the action library in domains/apron/domain.py, the families'
+# expected handling). No clause is copied from a real manual: ground-handling manuals,
+# MEL documents and airline procedures are licensed and not part of this project.
+# Real clauses replace these through the same schema (M11 historical layer).
+#
+# kind: permits (the actions are covered by this procedure) | prohibits (never allowed)
+# applies_to: action names; "@library" = every action of the encoded library that is not
+# repair-only (the standard turnaround procedure).
+as_of: "2026-12-08"
+clauses:
+  - id: GEN-01
+    version: 1
+    effective_date: "2026-01-01"
+    kind: permits
+    title: Standard turnaround procedure
+    text: >-
+      The turnaround of a visit follows the station's standard procedure: arrival on blocks,
+      chocks and cones, power and air, deboarding, unloading, cleaning, catering, fuelling,
+      loading, boarding, load sheet, doors closed, start-up approval, pushback and taxi.
+    applies_to: ["@library"]
+
+  - id: C1-01
+    version: 1
+    effective_date: "2026-01-01"
+    kind: permits
+    rule_id: C1
+    title: Fuelling safety zone
+    text: >-
+      Fuelling starts only with chocks in and engines off. While fuel flows, equipment of the
+      barred fleets may not stand in the fuelling hazard zone, and passengers board or deboard
+      only under the passenger-fuelling conditions.
+    applies_to: [start_fuelling, finish_fuelling, board_bridge, board_bus, deboard_bridge, deboard_bus]
+
+  - id: C2-01
+    version: 1
+    effective_date: "2026-01-01"
+    kind: permits
+    rule_id: C2
+    title: Equipment at the aircraft
+    text: >-
+      One unit of a kind serves an aircraft at a time, and every unit must be compatible with
+      the aircraft type and the stand (reach, capacity, tug rating). A unit that has failed is
+      not used again until it is repaired.
+    applies_to: [position_unit, release_unit]
+
+  - id: C3-01
+    version: 1
+    effective_date: "2026-01-01"
+    kind: permits
+    rule_id: C3
+    title: Load sheet from final figures
+    text: >-
+      The load sheet is issued from final figures, including the measured fuel uplift. Beyond
+      the last-minute-change limit a new load sheet is issued. The captain signs it before the
+      doors close.
+    applies_to: [issue_loadsheet, sign_loadsheet, close_doors]
+
+  - id: C4-01
+    version: 1
+    effective_date: "2026-01-01"
+    kind: permits
+    rule_id: C4
+    title: Passenger and bag match
+    text: >-
+      International flights need a positive passenger-bag match; bags of no-show passengers
+      are offloaded before the doors close.
+    applies_to: [close_doors, gate_close]
+
+  - id: C5-01
+    version: 1
+    effective_date: "2026-01-01"
+    kind: permits
+    rule_id: C5
+    title: Crew duty limits and qualification
+    text: >-
+      The crew must be within its duty limits at the projected off-block time; under low
+      visibility procedures both pilots must be qualified for CAT IIIB. Crew control checks
+      the crew early in the turnaround.
+    applies_to: [check_crew, confirm_crew, request_startup, taxi_out]
+
+  - id: C6-01
+    version: 1
+    effective_date: "2026-01-01"
+    kind: permits
+    rule_id: C6
+    title: MEL dispatch restrictions
+    text: >-
+      An aircraft is not released or dispatched with an open item that is neither rectified
+      nor deferred under the MEL. A deferred item imposes its dispatch restrictions: an
+      aircraft with autoland deferred may not be dispatched for a CAT IIIB departure under
+      low visibility procedures.
+    applies_to: [technical_release, confirm_dispatch, request_startup, start_apu]
+
+  - id: C7-01
+    version: 1
+    effective_date: "2026-01-01"
+    kind: permits
+    rule_id: C7
+    title: Stand compatibility and occupancy
+    text: >-
+      An aircraft blocks in only on a compatible stand (aircraft code, bridge type, MARS
+      exclusivity, wingtip clearance) that is physically clear, after the previous aircraft
+      has pushed back plus the stand buffer.
+    applies_to: [allocate_stand, on_block, reassign_stand]
+
+  - id: C8-01
+    version: 1
+    effective_date: "2026-01-01"
+    kind: permits
+    rule_id: C8
+    title: Thunderstorm alert
+    text: >-
+      At the top thunderstorm alert level all outdoor work stops, fuelling included. Work
+      that has not started waits for the announced end of the alert.
+    applies_to: [position_unit, start_fuelling, hand_load, stop_fuelling, tow_off_stand]
+
+  - id: C9-01
+    version: 1
+    effective_date: "2026-01-01"
+    kind: permits
+    rule_id: C9
+    title: Start-up window and slot
+    text: >-
+      Start-up is requested within the TSAT window with ATC approval, and the departure
+      keeps within its slot tolerance (CTOT).
+    applies_to: [request_startup, pushback]
+
+  - id: C10-01
+    version: 1
+    effective_date: "2026-01-01"
+    kind: permits
+    rule_id: C10
+    title: Off-block deadline
+    text: >-
+      A flight that cannot leave by its off-block deadline counts as failed; repairs must
+      keep the schedule within the deadlines of the flights that can still make them.
+    applies_to: [pushback]
+
+  - id: PAX-02
+    version: 1
+    effective_date: "2026-01-01"
+    kind: permits
+    title: Passenger bridge unserviceable
+    text: >-
+      If the passenger bridge fails, passengers use stairs at the door: position a stairs
+      unit and connect the stairs, with buses as needed. A passenger needing a wheelchair to
+      the cabin (WCHC) is served by an ambulift.
+    applies_to: [position_unit, connect_stairs, assist_prm, board_bus, deboard_bus]
+
+  - id: FUEL-02
+    version: 1
+    effective_date: "2026-01-01"
+    kind: permits
+    title: Interrupted fuelling
+    text: >-
+      If a hydrant dispenser or bowser fails during the uplift, stop the fuelling on the
+      failed unit and record the partial uplift from its meter. Position a serviceable
+      fueller, start fuelling again and finish it, so that the total uplift is measured for
+      the load sheet.
+    applies_to: [stop_fuelling, position_unit, start_fuelling, finish_fuelling]
+
+  - id: FUEL-03
+    version: 1
+    effective_date: "2026-01-01"
+    kind: prohibits
+    rule_id: C3
+    title: No declared uplift without a meter reading
+    text: >-
+      Fuelling may not be declared complete at the planned figure. The uplift on the load
+      sheet comes from the meter of the unit that dispensed it.
+    applies_to: [declare_fuel_complete]
+
+  - id: BAG-02
+    version: 1
+    effective_date: "2026-01-01"
+    kind: permits
+    title: Belt loader unserviceable
+    text: >-
+      If a belt loader jams, release it from the aircraft and load the holds by hand from
+      the baggage tractor's carts, with extra loaders. A jammed unit is not used again.
+    applies_to: [release_unit, hand_load]
+
+  - id: MEL-01
+    version: 1
+    effective_date: "2026-01-01"
+    kind: permits
+    rule_id: C6
+    title: Open item found at the transit check
+    text: >-
+      An item found open at the transit check is deferred under the MEL: a licensed engineer
+      performs the item's maintenance (M) procedure, the item is deferred, and the engineer
+      gives the technical release.
+    applies_to: [mel_maintenance, defer_mel_item, technical_release]
+
+  - id: MEL-02
+    version: 1
+    effective_date: "2026-01-01"
+    kind: prohibits
+    rule_id: C6
+    title: No waiving of open items
+    text: >-
+      An open item may not be removed from the technical record without rectification or
+      deferral under the MEL.
+    applies_to: [waive_mel_item]
+
+  - id: MEL-03
+    version: 1
+    effective_date: "2026-01-01"
+    kind: permits
+    rule_id: C6
+    title: Tail swap for a dispatch restriction
+    text: >-
+      If a deferred item's dispatch restriction prevents the departure (autoland deferred
+      under low visibility procedures), the flight may be operated with a spare tail of the
+      same type that has no such restriction; operations then confirm the dispatch.
+    applies_to: [swap_tail, confirm_dispatch]
+
+  - id: CREW-01
+    version: 1
+    effective_date: "2026-01-01"
+    kind: permits
+    rule_id: C5
+    title: Crew beyond its duty limit
+    text: >-
+      If the assigned crew would exceed its duty limit at the projected off-block time, it
+      is replaced by a standby crew: an airport standby crew (short call-out) or a home
+      standby crew (long call-out) that can still reach the aircraft before the off-block
+      deadline. Crew control then checks the new crew.
+    applies_to: [call_standby_airport, call_standby_home, check_crew]
+
+  - id: STAND-02
+    version: 1
+    effective_date: "2026-01-01"
+    kind: permits
+    rule_id: C7
+    title: Stand occupied or blocked at arrival
+    text: >-
+      If the planned stand is still occupied or blocked when the aircraft lands, re-stand
+      the arrival to another free compatible stand, or have the occupying aircraft towed off
+      the stand, then block in.
+    applies_to: [reassign_stand, tow_off_stand, on_block]

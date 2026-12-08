@@ -28,6 +28,7 @@ from nshtn.core.planner import PlanFailure, PlanResult
 from nshtn.core.state import Literal, State
 from nshtn.core.tasks import TaskInstance
 from nshtn.repair.certificate import FailureCertificate, MethodTried, RungRecord
+from nshtn.repair.compiler import ground_learned
 from nshtn.repair.proposal import Proposal, Rejection, Verdict
 from nshtn.repair.proposers.base import Proposer
 from nshtn.repair.search import SearchConfig, gap_rules, search_repairs
@@ -111,6 +112,7 @@ class Ladder:
         self.validator = validator
         self.cfg = cfg
         self.proposer = proposer
+        self.reuse_refused = 0  # learned-method groundings the validator refused
 
     def run(self, task: TaskInstance, blocked: tuple[Literal, ...] = (), gap_id: str = "gap") -> LadderOutcome:
         verdicts: list[Verdict] = []
@@ -171,24 +173,47 @@ class Ladder:
         failure = encoded.failure
         blocked = blocked + (failure.blocked if failure else ())
 
-        # rung 2: learned methods
+        # rung 2: learned methods, each grounding re-checked by the validator before reuse
         learned_tried: list[MethodTried] = []
-        if domain.learned_methods(task.name):
-            learned = site.refine(task, use_learned=True, temporal=True)
-            if learned.ok and learned.plan is not None:
-                actions = learned.plan.actions()
-                ctx = site.gap_context(task, frozenset(a.name for a in actions), max(self.cfg.k_max, len(actions)))
-                verdict = self.validator.validate(Proposal.of(task.id, actions, "learned"), ctx)
-                verdicts.append(verdict)
-                if verdict.admitted:
-                    return LadderOutcome("admitted", task, level, "learned", verdict.proposal)
-            learned_tried = [m for m in _tried(learned.failure) if m.source == "learned"]
-            rungs.append(RungRecord(rung="learned", outcome="failed", detail=f"{len(learned_tried)} tried"))
+        methods = domain.learned_methods(task.name)
+        if methods:
+            names = frozenset(st.name for m in methods for st in m.subtasks)
+            ctx = site.gap_context(task, names, self.cfg.k_max)
+            groundings = 0
+            for m in methods:
+                refused = 0
+                for seq in ground_learned(
+                    domain, m, task, state, self.cfg.symmetric_types, limit=self.cfg.validate_per_rung
+                ):
+                    groundings += 1
+                    verdict = self.validator.validate(Proposal.of(task.id, seq, "learned"), ctx)
+                    verdicts.append(verdict)
+                    if verdict.admitted:
+                        return LadderOutcome("admitted", task, level, "learned", verdict.proposal)
+                    refused += 1
+                    self.reuse_refused += 1
+                learned_tried.append(
+                    MethodTried(
+                        method_id=m.id,
+                        source="learned",
+                        reason=f"{refused} grounding(s) refused by the validator"
+                        if refused
+                        else "no grounding applies",
+                    )
+                )
+            rungs.append(
+                RungRecord(
+                    rung="learned",
+                    outcome="failed",
+                    detail=f"{len(methods)} learned method(s), {groundings} grounding(s) validated, none admitted",
+                )
+            )
         else:
             rungs.append(RungRecord(rung="learned", outcome="not_applicable", detail="no learned method for this task"))
 
-        # rung 3: the gap is only temporal -> reschedule
-        relaxed = site.refine(task, use_learned=True, temporal=False)
+        # rung 3: the gap is only temporal -> reschedule (judged with the encoded library: a
+        # learned method was tried and validated at rung 2, and would hide a real gap here)
+        relaxed = site.refine(task, use_learned=False, temporal=False)
         if relaxed.ok:
             if site.reschedule():
                 return LadderOutcome("rescheduled", task, level, "reschedule")

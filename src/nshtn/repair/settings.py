@@ -9,7 +9,7 @@ from nshtn.paths import config_dir
 from nshtn.repair.controller import RepairConfig
 from nshtn.repair.ladder import LadderConfig
 from nshtn.repair.search import SearchConfig
-from nshtn.repair.validator import ValidatorConfig
+from nshtn.repair.validator import CheckFn, ValidatorConfig
 
 
 class Budget(FrozenModel):
@@ -41,14 +41,20 @@ class RepairSettings(FrozenModel):
             symmetric_types=symmetric_types,
         )
 
-    def repair_config(self, d_max: int, node_budget: int, symmetric_types: tuple[str, ...]) -> RepairConfig:
-        enabled = frozenset(range(1, 11)) - (frozenset() if self.check9 else {9})
+    def repair_config(
+        self, d_max: int, node_budget: int, symmetric_types: tuple[str, ...], grounding: CheckFn | None = None
+    ) -> RepairConfig:
+        """``grounding``: the domain's check 9 (its procedure corpus); check 9 is on only
+        when it is enabled here and the domain has a corpus."""
+        on = self.check9 and grounding is not None
+        enabled = frozenset(range(1, 11)) - (frozenset() if on else {9})
         return RepairConfig(
             d_max=d_max,
             node_budget=node_budget,
             ladder=self.ladder(symmetric_types),
             validator=ValidatorConfig(enabled=enabled),
             max_repairs=self.max_repairs,
+            grounding=grounding if on else None,
         )
 
     def reference_search(self) -> SearchConfig:

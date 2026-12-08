@@ -45,9 +45,12 @@ from nshtn.domains.apron.generator import ApronInstance, generate, network
 from nshtn.domains.apron.model import FLEET_SUPPLIER, ApronModel
 from nshtn.domains.apron.rules import unit_compatibility
 from nshtn.families import FamilySpec
+from nshtn.paths import domain_config_dir
 from nshtn.repair.controller import RepairController
+from nshtn.repair.proposal import Rejection
 from nshtn.repair.proposers.base import Proposer
 from nshtn.repair.settings import RepairSettings, load_repair_settings
+from nshtn.retrieval.procedures import load_corpus
 from nshtn.schedule.cpsat import Schedule, ScheduleSpec, SolverParams, SpanSpec, Window, solve
 from nshtn.seeding import Streams
 from nshtn.sim.engine import Engine, EpisodeResult, Fixed
@@ -429,6 +432,19 @@ class ApronEpisode:
         }
 
 
+_CORPUS: dict[int, Any] = {}
+
+
+def procedures(domain: Domain, profile: str = "v0") -> Callable[[Sequence[GroundAction]], Rejection | None] | None:
+    """Check 9 for the apron: the procedure corpus in the profile's config, if present."""
+    path = domain_config_dir("apron") / profile / "procedures.yaml"
+    if not path.exists():
+        return None
+    if id(domain) not in _CORPUS:
+        _CORPUS[id(domain)] = load_corpus(path, domain)
+    return _CORPUS[id(domain)].grounding_check
+
+
 def run_episode(
     cfg: ApronConfig,
     seed: int,
@@ -460,12 +476,18 @@ def run_episode(
         instance = fam.apply_overrides(instance, ov, target, cfg)
     streams = Streams(seed)
     belief = instance.state()
-    planned = plan(domain, belief, network(), d_max=planner.d_max, node_budget=planner.node_budget)
+    planned = plan(domain, belief, network(), d_max=planner.d_max, node_budget=planner.node_budget, use_learned=False)
     if not planned.ok:
         # a gap already in the initial plan (e.g. an aircraft that cannot be dispatched):
         # plan around it; the lookahead stops at the first step that depends on it
         planned = plan(
-            domain, belief, network(), d_max=planner.d_max, node_budget=planner.node_budget, assume_gaps=True
+            domain,
+            belief,
+            network(),
+            d_max=planner.d_max,
+            node_budget=planner.node_budget,
+            assume_gaps=True,
+            use_learned=False,
         )
     if planned.plan is None:
         raise RuntimeError(f"initial plan failed for seed {seed}: {planned.failure}")
@@ -510,7 +532,9 @@ def run_episode(
         domain,
         engine,
         adapter,
-        settings.repair_config(planner.d_max, planner.node_budget, adapter.symmetric_types),
+        settings.repair_config(
+            planner.d_max, planner.node_budget, adapter.symmetric_types, procedures(domain, cfg.profile)
+        ),
         proposer,
         on_gap,
     )

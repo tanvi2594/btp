@@ -66,9 +66,13 @@ def _reject(check: int, message: str, rule: str | None = None, action: int | Non
     return Rejection(check_id=check, rule_id=rule, message=message, offending_action=action)
 
 
+Observer = Callable[[str | dict[str, Any] | Proposal, "GapContext", "Verdict"], None]
+
+
 class Validator:
-    def __init__(self, config: ValidatorConfig | None = None) -> None:
+    def __init__(self, config: ValidatorConfig | None = None, observer: Observer | None = None) -> None:
         self.config = config or ValidatorConfig()
+        self.observer = observer  # sees every verdict (recording for memory and RL; never changes it)
 
     def validate(self, raw: str | dict[str, Any] | Proposal, ctx: GapContext) -> Verdict:
         passed: list[int] = []
@@ -87,9 +91,12 @@ class Validator:
             return result
 
         def done(rejection: Rejection | None) -> Verdict:
-            return Verdict(
+            verdict = Verdict(
                 admitted=rejection is None, rejection=rejection, passed=passed, proposal=proposal, timings_ms=timings
             )
+            if self.observer is not None:
+                self.observer(raw, ctx, verdict)
+            return verdict
 
         r = run(1, lambda: self._format(parsed, ctx))
         if r:

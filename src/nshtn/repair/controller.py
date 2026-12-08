@@ -38,7 +38,7 @@ from nshtn.repair.monitor import Outcome
 from nshtn.repair.proposal import Rejection
 from nshtn.repair.proposers.base import Proposer
 from nshtn.repair.splice import Splice, assume_routed, splice
-from nshtn.repair.validator import GapContext, Validator, ValidatorConfig
+from nshtn.repair.validator import CheckFn, GapContext, Validator, ValidatorConfig
 from nshtn.sim.engine import Engine, EpisodeResult, Fixed
 
 
@@ -76,6 +76,7 @@ class RepairConfig:
     validator: ValidatorConfig = field(default_factory=ValidatorConfig)
     max_repairs: int = 20
     max_owners: int = 6  # owners replanned together when a change breaks several
+    grounding: CheckFn | None = None  # check 9: the repair's actions are covered by procedures in force
 
 
 class _Site:
@@ -252,6 +253,7 @@ class _Site:
                 node_budget=cfg.node_budget,
                 fixed=fixed,
                 skip_satisfied=True,
+                use_learned=False,
             )
             expansions += result.expansions
             if not result.ok or result.plan is None or result.final_state is None:
@@ -280,6 +282,7 @@ class _Site:
                 d_max=self.c.cfg.d_max,
                 node_budget=self.c.cfg.node_budget,
                 skip_satisfied=True,
+                use_learned=False,
             )
             self._alone[owner] = not result.ok
         return self._alone[owner]
@@ -320,6 +323,7 @@ class _Site:
             k_max=k_max,
             temporal_check=lambda acts: self.temporal_check(task, acts),
             global_check=lambda acts: self.global_check(task, acts),
+            grounding_check=self.c.cfg.grounding,
             parent_chain=parents,
             extra={"focus": self.c.adapter.focus(task, self.state)},
         )
@@ -483,6 +487,7 @@ class RepairController:
             node_budget=self.cfg.node_budget,
             assume_gaps=True,
             skip_satisfied=True,
+            use_learned=False,
         )
         # several tasks may be blocked by the same cause (fuel still flowing also stops
         # catering under C1): repair the one the failed step belonged to, else the first
@@ -508,6 +513,7 @@ class RepairController:
             fixed=[FixedRepair(gap.task.id, (), assume_goal=True)],
             assume_gaps=True,
             skip_satisfied=True,
+            use_learned=False,
         )
         at_gap = probe.reached.get(gap.task.id)
         if at_gap is None:  # the owner's earlier work needs units others hold now: plan as replanning does
@@ -520,6 +526,7 @@ class RepairController:
                 fixed=[FixedRepair(gap.task.id, (), assume_goal=True)],
                 assume_gaps=True,
                 skip_satisfied=True,
+                use_learned=False,
             )
             at_gap = probe.reached.get(gap.task.id, gap.state)
         site = _Site(self, owner, gap.parent_chain, drop, at_gap=at_gap)
@@ -542,6 +549,12 @@ class RepairController:
             validated=len(result.verdicts),
             rejections=[v.rejection.check_id for v in result.verdicts if v.rejection],
             certificates=len(result.certificates),
+            reuse_refused=ladder.reuse_refused,
+            proposer_rejections=[
+                v.rejection.check_id
+                for v in result.verdicts
+                if v.rejection and (v.proposal is None or v.proposal.source not in ("planner", "learned", "search"))
+            ],
             report=result.report,
         )
         if result.status == "admitted" and result.task is not None and result.proposal is not None:
