@@ -56,6 +56,7 @@ ARMS = ("static", "replan", "v3", "v3_reference", "naive")
 WORKERS = ("WK1", "WK2")
 BIN = "BIN1"
 MAX_GAPS = 20
+NODE_BUDGET = 20_000  # refinement nodes per planner call (an infeasible replan backtracks long)
 
 RULES_V4 = RuleRegistry("warehouse_v4")
 for _rule in RULES:
@@ -211,6 +212,7 @@ class WarehouseSite:
             self.at_gap,
             TaskNetwork.sequence(task),
             d_max=self.d_max,
+            node_budget=NODE_BUDGET,
             use_learned=use_learned,
             temporal=temporal,
             skip_satisfied=True,
@@ -222,6 +224,7 @@ class WarehouseSite:
             self.now,
             self.network,
             d_max=self.d_max,
+            node_budget=NODE_BUDGET,
             fixed=[*self.pinned, *extra],
             skip_satisfied=True,
             assume_gaps=True,
@@ -380,7 +383,7 @@ def run_episode(
     t0 = time.perf_counter()
     ep = Episode(family, seed, arm)
     state0, net, orders = initial_state(cfg, seed)
-    first = plan(domain, state0, net, d_max=cfg.d_max, use_learned=False)
+    first = plan(domain, state0, net, d_max=cfg.d_max, node_budget=NODE_BUDGET, use_learned=False)
     if first.plan is None:
         ep.status, ep.reason = "error", "initial plan failed"
         return ep
@@ -403,10 +406,14 @@ def run_episode(
         if arm == "static":
             ep.status, ep.reason = "stopped", f"static execution: {reason}"
         elif arm == "replan":
-            res = plan(domain, state, net, d_max=cfg.d_max, skip_satisfied=True, use_learned=False)
+            res = plan(
+                domain, state, net, d_max=cfg.d_max, node_budget=NODE_BUDGET, skip_satisfied=True, use_learned=False
+            )
             if res.plan is None:
                 ep.status = "stopped"
-                ep.reason = f"full replanning failed: {res.failure.reason if res.failure else 'no plan'}"
+                why = res.failure.reason if res.failure else "no plan"
+                budget = " (node budget exhausted)" if res.budget_exhausted else ""
+                ep.reason = f"full replanning failed: {why}{budget}"
             else:
                 _complete(domain, state, res, orders, ep)
         else:
@@ -435,7 +442,15 @@ def _repair_loop(
     pinned: list[FixedRepair] = []
     for _ in range(MAX_GAPS):
         res = plan(
-            domain, state, net, d_max=cfg.d_max, fixed=pinned, skip_satisfied=True, assume_gaps=True, use_learned=False
+            domain,
+            state,
+            net,
+            d_max=cfg.d_max,
+            node_budget=NODE_BUDGET,
+            fixed=pinned,
+            skip_satisfied=True,
+            assume_gaps=True,
+            use_learned=False,
         )
         gaps = [g for g in res.gaps if g.task is not None]
         if res.plan is None:
@@ -459,6 +474,7 @@ def _repair_loop(
             state,
             net,
             d_max=cfg.d_max,
+            node_budget=NODE_BUDGET,
             fixed=[*pinned, FixedRepair(g.task.id, (), assume_goal=True)],
             skip_satisfied=True,
             assume_gaps=True,

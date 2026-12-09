@@ -362,8 +362,11 @@ class ApronAdapter:
     def __init__(self, visits: Sequence[str]) -> None:
         self.visits = frozenset(visits)
 
-    def bank_network(self) -> TaskNetwork:
-        return network()
+    def bank_network(self, state: State, owners: set[str]) -> TaskNetwork:
+        # operate_bank reaches only the visits still pending; a turnaround already opened
+        # is added explicitly, or replanning would silently drop that aircraft
+        begun = sorted(v for v in owners if ("turn_open", v) in state.facts)
+        return TaskNetwork.parallel(*network().items, *(self.owner_task(v) for v in begun))
 
     def owner_of(self, action: GroundAction, state: State) -> str | None:
         return next((x for x in action.args if x in self.visits), None)
@@ -418,9 +421,15 @@ class ApronEpisode:
                 compliant += v.tsat - c9.tsat_before_s <= res.started[req] <= v.tsat + c9.tsat_after_s
             updated += ("tsat", v.id) in res.published
         departures = sum(v.outbound for v in inst.visits)
+        departed = sum(
+            1
+            for v in inst.visits
+            if v.outbound and ("pushback", v.id) in steps and steps[("pushback", v.id)] in res.started
+        )
         return {
             "status": res.status,
             "departures": departures,
+            "departed": departed,
             "offblock_delay_median_s": float(np.median(delays)) if delays else 0.0,
             "offblock_delay_max_s": max(delays, default=0),
             "late_15min_share": sum(d > 900 for d in delays) / max(1, len(delays)),

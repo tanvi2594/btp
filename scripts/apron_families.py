@@ -147,7 +147,7 @@ def run_one(
 
     t0 = time.perf_counter()
     try:
-        overrides = {k: opts[k] for k in ("mode", "naive") if opts.get(k)}
+        overrides = {k: opts[k] for k in ("mode", "naive", "node_budget") if opts.get(k)}
         ep = run_episode(
             cfg,
             seed,

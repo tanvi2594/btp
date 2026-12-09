@@ -18,6 +18,7 @@ import heapq
 import json
 import sys
 from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
+from concurrent.futures.process import BrokenProcessPool
 from pathlib import Path
 from typing import Any
 
@@ -176,7 +177,9 @@ def cmd_run(args: argparse.Namespace) -> None:
                 arm = tag.split("#")[0]
                 try:
                     row = fut.result()
-                except Exception as exc:  # a dead worker: record it, keep the campaign going
+                except BrokenProcessPool:
+                    raise  # the campaign was stopped: write nothing, a rerun resumes
+                except Exception as exc:  # a failed episode: record it, keep the campaign going
                     row = {"arm": arm, "family": family, "seed": seed, "status": "error", "reason": repr(exc)[:400]}
                 if tag.endswith("#check"):
                     row["copy_check"] = True

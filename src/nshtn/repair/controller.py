@@ -68,8 +68,9 @@ class OwnerAdapter(Protocol):
         something already under way (Domain C: releasing a unit that is attached)."""
         ...
 
-    def bank_network(self) -> TaskNetwork:
-        """The whole problem's top network (for the full-replanning baseline)."""
+    def bank_network(self, state: State, owners: set[str]) -> TaskNetwork:
+        """The whole remaining problem's top network (for the full-replanning baseline):
+        what has not begun, plus the top tasks of ``owners`` that have begun."""
         ...
 
 
@@ -245,10 +246,17 @@ class _Site:
             if adapter.committed(a, self.state) and self.domain.applicable(start, a, temporal=False).ok:
                 tails.append(i)
                 start = self.domain.apply(start, a)
+        # the owners whose work is not finished: the bank network alone would leave out
+        # those whose top task has already begun
+        owners = {
+            o
+            for i in unstarted
+            if i not in tails and (o := adapter.owner_of(engine.actions[i], self.state)) is not None
+        }
         result = plan(
             self.domain,
             start,
-            adapter.bank_network(),
+            adapter.bank_network(start, owners),
             d_max=cfg.d_max,
             node_budget=cfg.node_budget,
             skip_satisfied=True,
@@ -256,7 +264,8 @@ class _Site:
         )
         if not result.ok or result.plan is None:
             reason = result.failure.reason if result.failure else "no plan"
-            return Rejection(check_id=10, message=f"full replanning failed: {reason}")
+            budget = f" (node budget of {cfg.node_budget} exhausted)" if result.budget_exhausted else ""
+            return Rejection(check_id=10, message=f"full replanning failed: {reason}{budget}")
         spliced = splice(
             self.domain,
             engine.plan,

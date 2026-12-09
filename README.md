@@ -49,6 +49,14 @@ uv run python scripts/build_memory.py
 uv run python scripts/rl.py offline && uv run python scripts/rl.py grpo --epochs 3 && uv run python scripts/rl.py eval
 uv run python scripts/apron_families.py --proposer llm --rag rerank,memory,procedures --learned runs/memory/learned_methods.pkl --seeds 5
 
+# v3.1: the paired M8 campaign (baselines, ablation, statistics) on seeds 20-39, resumable
+uv run python scripts/m8.py run --workers 9
+uv run python scripts/m8_analyse.py                 # runs/m8/analysis.{json,md}
+
+# v3.2: RL-1 trained without the family it is tested on; v4: the warehouse families W1-W4
+uv run python scripts/rl.py lofo
+uv run python scripts/warehouse_v4.py
+
 # the reports (system Python with matplotlib and pypdf; Microsoft Edge prints the PDF)
 python scripts/make_figures.py && python scripts/build_final_report.py   # docs/report/I16_Final_Report.pdf
 python scripts/build_report.py                                            # the shorter status report
@@ -66,8 +74,9 @@ python scripts/build_report.py                                            # the 
 | `src/nshtn/rl/` | RL-1 repair policy: features, policy, SFT/DPO/GRPO, proposer |
 | `src/nshtn/repair/` | Monitor, validator (10 checks), ladder, search, proposers, certificate, splice, controller |
 | `src/nshtn/domains/apron/` | Domain C: config models, rules C1–C10, domain, generator, scheduler spec, families |
-| `src/nshtn/domains/warehouse/` | Domain B stub (the core's test domain) |
+| `src/nshtn/domains/warehouse/` | Domain B: the core's test stub (W0) and the v4 repair families W1-W4 (`repair.py`) |
+| `src/nshtn/analysis/` | Statistics for the campaign: Wilson, exact McNemar, Holm, Wilcoxon signed-rank |
 | `configs/` | YAML for the apron profile v0, the families and the repair settings |
-| `scripts/` | Statistics, gate runners, run summaries, PDF report builder |
+| `scripts/` | Gate and campaign runners (`apron_families.py`, `m8.py`), analysis, RL, warehouse v4, figures, PDF report builder |
 | `docs/` | Project report, end-term report (PDF), result tables |
 | `tests/` | Unit, property (hypothesis) and integration tests |

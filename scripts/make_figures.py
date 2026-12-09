@@ -96,8 +96,9 @@ def fig_timeline() -> None:
         ("M0-M3: plan, core, apron v0, CP-SAT, SimPy", "2026-11-03", "2026-11-05", True),
         ("M3.1-M4: calibration, validator v3, ladder, T1-T10", "2026-11-06", "2026-12-08", True),
         ("M5, M6, M9: LLM (Groq), RAG, RL-1", "2026-12-08", "2026-12-09", True),
-        ("M7, ML, M8: full apron, lab rebuild, statistics", "2026-12-10", "2027-01-10", False),
-        ("M10-M11: RL-2, historical replay", "2027-01-10", "2027-01-31", False),
+        ("v3.1-v4: M8 campaign, unseen families, warehouse", "2026-12-09", "2026-12-10", True),
+        ("v4.1, v5: lab rebuild, full apron (M7)", "2026-12-14", "2027-01-31", False),
+        ("v5.x: RL on an LLM (GPU), RL-2, historical replay", "2027-02-01", "2027-03-15", False),
     ]
     fig, ax = plt.subplots(figsize=(7.2, 3.0))
     for i, (name, a, b, done) in enumerate(rows):
@@ -156,7 +157,10 @@ def fig_calibration() -> None:
 
 
 def gate_rows() -> list[dict]:
-    return load(RUNS / "m4_gate.jsonl")
+    # five episodes crashed in the scheduler and were recorded as no_target; the
+    # corrected file has their reruns after the fix
+    corrected = RUNS / "m4_gate_corrected.jsonl"
+    return load(corrected if corrected.exists() else RUNS / "m4_gate.jsonl")
 
 
 def fig_gate_outcomes() -> None:
@@ -242,6 +246,8 @@ def stop_kind(r: dict) -> str:
         return "no admissible repair: later aircraft's block-in"
     if "stopped safely at" in reason:
         return "no admissible repair: the target's own task"
+    if "form a cycle" in reason:
+        return "replanned schedule has a precedence cycle"
     return "other"
 
 
@@ -255,10 +261,11 @@ def fig_stop_reasons() -> None:
         "no admissible repair: later aircraft's block-in",
         "no admissible repair: the target's own task",
         "repair limit (20) reached",
+        "replanned schedule has a precedence cycle",
     ]
     base = Counter(stop_kind(r) for r in rows if r["status"] == "stopped" and r["seed"] in bad)
     rest = Counter(stop_kind(r) for r in rows if r["status"] == "stopped" and r["seed"] not in bad)
-    fig, ax = plt.subplots(figsize=(6.6, 2.3))
+    fig, ax = plt.subplots(figsize=(6.6, 2.6))
     for i, k in enumerate(kinds):
         a, b = rest[k], base[k]
         ax.barh(i, a, height=0.6, color=SERIES[0], edgecolor="white", linewidth=2)
@@ -276,7 +283,7 @@ def fig_stop_reasons() -> None:
         ],
         loc="lower right",
     )
-    ax.set_title("Why the 67 stopped episodes stopped")
+    ax.set_title(f"Why the {sum(base.values()) + sum(rest.values())} stopped episodes stopped")
     save(fig, "gate_stops")
 
 
@@ -703,6 +710,174 @@ def fig_last_rung() -> None:
     save(fig, "last_rung")
 
 
+# ---- M8, v3.2, v4 ----------------------------------------------------------------------
+
+M8_ORDER = ["static", "replan", "v3_none", "naive_rl", "v3_rl", "search_llm_budget", "v3_learned_rl", "oracle"]
+M8_LABEL = {
+    "static": "static HTN (no recovery)",
+    "replan": "full replanning",
+    "v3_none": "v3 symbolic (no proposer)",
+    "naive_rl": "RL-1 without validation",
+    "v3_rl": "v3 + RL-1",
+    "search_llm_budget": "v3 + search at the LLM's budget",
+    "v3_learned_rl": "v3 + learned methods + RL-1",
+    "oracle": "v3 + reference oracle",
+}
+
+
+def m8_analysis() -> dict:
+    path = RUNS / "m8" / "analysis.json"
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+
+
+def fig_m8_arms() -> None:
+    arms = m8_analysis().get("m8", {}).get("arms", {})
+    names = [a for a in M8_ORDER if a in arms]
+    if not names:
+        return
+    fig, ax = plt.subplots(figsize=(6.8, 0.42 * len(names) + 0.9))
+    for i, a in enumerate(names):
+        d = arms[a]
+        pct = 100 * d["completed"] / d["n"]
+        lo, hi = (100 * x for x in d["ci"])
+        ax.barh(i, pct, height=0.56, color=SERIES[0], edgecolor="white")
+        ax.plot([lo, hi], [i, i], color=INK, linewidth=1.1)
+        ax.plot([lo, lo], [i - 0.12, i + 0.12], color=INK, linewidth=1.1)
+        ax.plot([hi, hi], [i - 0.12, i + 0.12], color=INK, linewidth=1.1)
+        ax.text(hi + 1.5, i, f"{d['completed']}/{d['n']}", va="center", fontsize=7.5, color=INK2)
+    ax.set_yticks(range(len(names)), [M8_LABEL[a] for a in names])
+    ax.invert_yaxis()
+    ax.set_xlim(0, 100)
+    ax.set_xlabel("episodes completed (%), with Wilson 95% interval; T1-T10 on seeds 20-39")
+    style(ax, "x")
+    ax.set_title("M8: completion by arm on the same 200 episodes")
+    save(fig, "m8_arms")
+
+
+def fig_m8_family() -> None:
+    m8 = m8_analysis().get("m8", {})
+    fams, arms = m8.get("families", {}), m8.get("arms", {})
+    names = [a for a in M8_ORDER if a in arms]
+    if not fams or not names:
+        return
+    import numpy as np
+    from matplotlib.colors import LinearSegmentedColormap
+
+    grid = np.array([[fams[f][a] / max(1, fams[f]["n"]) for a in names] for f in FAMS])
+    cmap = LinearSegmentedColormap.from_list("blue", ["#f4f8fd", *BLUE_RAMP])
+    fig, ax = plt.subplots(figsize=(7.2, 3.6))
+    ax.imshow(grid, cmap=cmap, vmin=0, vmax=1, aspect="auto")
+    for i, f in enumerate(FAMS):
+        for j, a in enumerate(names):
+            v = fams[f][a]
+            ax.text(j, i, str(v), ha="center", va="center", fontsize=7.5, color="white" if grid[i, j] > 0.55 else INK)
+    ax.set_xticks(range(len(names)), [M8_LABEL[a] for a in names], rotation=30, ha="right")
+    ax.set_yticks(range(len(FAMS)), FAMS)
+    ax.tick_params(length=0)
+    for sp in ax.spines.values():
+        sp.set_visible(False)
+    ax.set_title(f"M8: episodes completed per family (of {fams['T1']['n']} seeds)")
+    save(fig, "m8_family")
+
+
+def fig_m8_churn() -> None:
+    ch = m8_analysis().get("m8", {}).get("churn", {})
+    pairs = ch.get("pairs_list") or []
+    if not pairs:
+        return
+    import random
+
+    rnd = random.Random(0)
+    fig, ax = plt.subplots(figsize=(6.8, 2.2))
+    for row, (idx, name, color) in enumerate(((2, "v3 local repair", SERIES[0]), (4, "full replanning", SERIES[1]))):
+        vals = [max(p[idx], 0.8) for p in pairs]
+        ys = [row + rnd.uniform(-0.18, 0.18) for _ in vals]
+        ax.scatter(vals, ys, s=12, color=color, alpha=0.75, linewidths=0, label=name)
+        med = statistics.median(p[idx] for p in pairs)
+        ax.plot([max(med, 0.8)] * 2, [row - 0.3, row + 0.3], color=INK, linewidth=1.6)
+        ax.text(max(med, 0.8), row - 0.38, f"median {med:.0f}", ha="center", fontsize=7, color=INK2)
+    ax.set_xscale("log")
+    ax.set_yticks([0, 1], ["v3 local repair", "full replanning"])
+    ax.set_ylim(1.6, -0.7)
+    ax.set_xlabel("unstarted actions changed by the first repair (log scale; 0 shown at the left edge)")
+    style(ax, "x")
+    w = ch.get("wilcoxon", {})
+    ax.set_title(f"H3: plan churn, {len(pairs)} paired episodes (Wilcoxon p = {w.get('p', float('nan')):.2g})")
+    save(fig, "m8_churn")
+
+
+def fig_m8_h2() -> None:
+    h2 = m8_analysis().get("m8", {}).get("h2", {})
+    shadow = h2.get("shadow") or {}
+    if not shadow:
+        return
+    keys = ["None", *sorted((k for k in shadow if k != "None"), key=int)]
+    labels = ["would be admitted"] + [f"rejected at check {k}" for k in keys[1:]]
+    vals = [shadow.get(k, 0) for k in keys]
+    fig, ax = plt.subplots(figsize=(6.4, 0.36 * len(keys) + 0.9))
+    for i, (k, v) in enumerate(zip(keys, vals, strict=True)):
+        ax.barh(i, v, height=0.58, color=GOOD if k == "None" else CRIT, edgecolor="white")
+        ax.text(v + 0.3, i, str(v), va="center", fontsize=7.5, color=INK2)
+    ax.set_yticks(range(len(keys)), labels)
+    ax.invert_yaxis()
+    ax.set_xlabel("RL-1 first proposals executed without validation")
+    style(ax, "x")
+    ax.set_title("H2: what the validator would have said (shadow verdicts)")
+    save(fig, "m8_h2")
+
+
+def fig_lofo() -> None:
+    lofo = m8_analysis().get("lofo", {}).get("families", {})
+    if not lofo:
+        return
+    fams = list(lofo)
+    series = [
+        ("sft", "SFT, all families (seen)"),
+        ("sft_lofo", "SFT without the family (unseen)"),
+        ("uniform", "untrained"),
+    ]
+    fig, ax = plt.subplots(figsize=(6.8, 0.5 * len(fams) + 1.0))
+    h = 0.26
+    for j, (key, label) in enumerate(series):
+        ys = [i + (j - 1) * h for i in range(len(fams))]
+        vals = [100 * lofo[f][key]["any"] / max(1, lofo[f]["gaps"]) for f in fams]
+        ax.barh(ys, vals, height=h * 0.92, color=SERIES[j], edgecolor="white", label=label)
+    ax.set_yticks(range(len(fams)), [f"{f} ({lofo[f]['gaps']} gaps)" for f in fams])
+    ax.invert_yaxis()
+    ax.set_xlim(0, 105)
+    ax.set_xlabel("% of the family's held-out gaps repaired within 8 proposals")
+    style(ax, "x")
+    ax.legend(loc="lower center", bbox_to_anchor=(0.5, 1.0), ncol=3, fontsize=7)
+    save(fig, "lofo")
+
+
+def fig_v4() -> None:
+    v4 = m8_analysis().get("v4", {}).get("families", {})
+    if not v4:
+        return
+    arms = [
+        ("static", "static"),
+        ("replan", "full replanning"),
+        ("naive", "no validation"),
+        ("v3", "v3 (no proposer)"),
+        ("v3_reference", "v3 + reference"),
+    ]
+    fams = list(v4)
+    fig, ax = plt.subplots(figsize=(6.8, 0.62 * len(fams) + 1.0))
+    h = 0.16
+    for j, (key, label) in enumerate(arms):
+        ys = [i + (j - 2) * h for i in range(len(fams))]
+        vals = [100 * v4[f].get(key, 0) / max(1, v4[f]["n"]) for f in fams]
+        ax.barh(ys, vals, height=h * 0.92, color=SERIES[j], edgecolor="white", label=label)
+    ax.set_yticks(range(len(fams)), [f"{f} (n={v4[f]['n']})" for f in fams])
+    ax.invert_yaxis()
+    ax.set_xlim(0, 105)
+    ax.set_xlabel("episodes completed (%)")
+    style(ax, "x")
+    ax.legend(loc="lower center", bbox_to_anchor=(0.5, 1.0), ncol=3, fontsize=7)
+    save(fig, "v4_warehouse")
+
+
 def main() -> None:
     for f in (
         fig_timeline,
@@ -720,6 +895,12 @@ def main() -> None:
         fig_rl_training,
         fig_rl_eval,
         fig_last_rung,
+        fig_m8_arms,
+        fig_m8_family,
+        fig_m8_churn,
+        fig_m8_h2,
+        fig_lofo,
+        fig_v4,
     ):
         try:
             f()
