@@ -3,6 +3,7 @@
   uv run python scripts/rl.py offline                       # dataset from runs/cases_train, SFT, DPO
   uv run python scripts/rl.py grpo --epochs 2               # online GRPO on training seeds 5-19
   uv run python scripts/rl.py eval --seeds 5                # per-gap comparison on test seeds 0-4
+  uv run python scripts/rl.py lofo                          # v3.2: SFT without one family, tested on it
 
 Training uses only seeds 5-19 (recorded by apron_families.py --record); evaluation uses
 seeds 0-4. Online steps run whole episodes (no proposer on the last rung: an episode stops at a gap
@@ -243,6 +244,45 @@ def cmd_eval(args: argparse.Namespace) -> None:
             print(r["family"], r["seed"], r["status"], len(r["rows"]), "gaps", r["wall_s"], "s", flush=True)
 
 
+def cmd_lofo(args: argparse.Namespace) -> None:
+    """v3.2 (H7, unseen families): for each family with method gaps, SFT on the recorded
+    gaps of the other families only, then evaluate on that family's live gaps next to
+    the SFT policy trained on all families (paired, same gaps and random draws)."""
+    _, domain = _setup()
+    fz = Featurizer(domain)
+    lofo = OUT / "lofo"
+    lofo.mkdir(parents=True, exist_ok=True)
+    families = args.families or GAP_FAMILIES
+    stats = {}
+    jobs = []
+    seeds = range(args.first_seed, args.first_seed + args.seeds)
+    for fam in families:
+        path = lofo / f"sft_minus_{fam}.npz"
+        # build_dataset merges probes into the gaps it is given: read the recordings afresh
+        gaps = [g for g in iter_gaps(sorted(Path(args.cases).glob("*.jsonl"))) if g.family != fam]
+        data = build_dataset(fz, gaps)
+        if not path.exists():
+            policy, log = sft(data, epochs=args.sft_epochs)
+            policy.save(path)
+            stats[fam] = {
+                "gaps_used": len(data),
+                "expert_trajectories": sum(len(d.expert) for d in data),
+                "sft": log[-1],
+            }
+        weights = {"uniform": "uniform", "sft": str(OUT / "sft.npz"), "sft_lofo": str(path)}
+        jobs += [("eval", fam, s, weights, args.group, "") for s in seeds]
+        print(fam, stats.get(fam), flush=True)
+    if stats:
+        (lofo / "train_log.json").write_text(json.dumps(stats, indent=1))
+    out = OUT / args.out
+    with ProcessPoolExecutor(args.workers) as pool, out.open("w", encoding="utf-8") as fh:
+        for r in pool.map(episode_worker, *zip(*jobs, strict=True)):
+            for row in r["rows"]:
+                fh.write(json.dumps(row) + "\n")
+            fh.flush()
+            print(r["family"], r["seed"], r["status"], len(r["rows"]), "gaps", r["wall_s"], "s", flush=True)
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -265,9 +305,18 @@ def main() -> None:
     e.add_argument("--group", type=int, default=8)
     e.add_argument("--workers", type=int, default=7)
     e.add_argument("--out", default="eval_gaps.jsonl")
+    lo = sub.add_parser("lofo")
+    lo.add_argument("--cases", default="runs/cases_train")
+    lo.add_argument("--families", nargs="+")
+    lo.add_argument("--sft-epochs", type=int, default=8)
+    lo.add_argument("--first-seed", type=int, default=0)
+    lo.add_argument("--seeds", type=int, default=5)
+    lo.add_argument("--group", type=int, default=8)
+    lo.add_argument("--workers", type=int, default=2)
+    lo.add_argument("--out", default="lofo_eval.jsonl")
     args = ap.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
-    {"offline": cmd_offline, "grpo": cmd_grpo, "eval": cmd_eval}[args.cmd](args)
+    {"offline": cmd_offline, "grpo": cmd_grpo, "eval": cmd_eval, "lofo": cmd_lofo}[args.cmd](args)
 
 
 if __name__ == "__main__":
