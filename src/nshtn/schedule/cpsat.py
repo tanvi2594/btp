@@ -239,13 +239,14 @@ def left_shift(spec: ScheduleSpec, schedule: Schedule, travel: TravelFn) -> Sche
             first_use[first.first] = spec.now + travel(spec.unit_origin[u], first.location)
     start: dict[int, int] = {}
     end: dict[int, int] = {}
-    for j in sorted(spec.steps, key=lambda j: (schedule.start[j], j)):
+    for j in _by_start(spec.steps, preds, schedule.start):
         if j in spec.fixed_start:
             start[j] = spec.fixed_start[j]
         else:
             t = max(spec.now, spec.releases.get(j, spec.now), first_use.get(j, spec.now))
             for i, lag in preds[j]:
-                t = max(t, end[i] + lag)
+                if i in end:  # always, unless the orders form a zero-length cycle
+                    t = max(t, end[i] + lag)
             start[j] = t
         if j in spec.fixed_end:
             end[j] = spec.fixed_end[j]
@@ -254,6 +255,34 @@ def left_shift(spec: ScheduleSpec, schedule: Schedule, travel: TravelFn) -> Sche
         else:
             end[j] = start[j] + spec.durations[j]
     return dataclasses.replace(schedule, start=start, end=end)
+
+
+def _by_start(steps: Iterable[int], preds: dict[int, list[tuple[int, int]]], at: Mapping[int, int]) -> list[int]:
+    """Steps in precedence order, earliest scheduled start first among the ready ones.
+    Equal to sorting by (start, index) whenever that order respects every edge; it differs
+    only where a step of zero length starts with a successor of lower index. Steps left on
+    a cycle follow in start order."""
+    succ: dict[int, list[int]] = {}
+    indegree = {j: 0 for j in steps}
+    for j, ps in preds.items():
+        for i, _ in ps:
+            if i in indegree and j in indegree:
+                indegree[j] += 1
+                succ.setdefault(i, []).append(j)
+    ready = [(at[j], j) for j, d in indegree.items() if d == 0]
+    heapq.heapify(ready)
+    order: list[int] = []
+    while ready:
+        _, i = heapq.heappop(ready)
+        order.append(i)
+        for j in succ.get(i, []):
+            indegree[j] -= 1
+            if indegree[j] == 0:
+                heapq.heappush(ready, (at[j], j))
+    if len(order) < len(indegree):
+        seen = set(order)
+        order += sorted((j for j in indegree if j not in seen), key=lambda j: (at[j], j))
+    return order
 
 
 def _topological(steps: Iterable[int], preds: dict[int, list[tuple[int, int]]]) -> list[int]:

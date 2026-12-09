@@ -290,6 +290,7 @@ Everything learned comes from the training mornings (seeds 5-19); everything is 
 
 | Version | Content |
 |---|---|
+| v3.3 | Replanning the whole morning as a last resort before stopping, for the cases where fixing one aircraft at a time is not enough |
 | v4.1 | The laboratory rebuilt on the core (families L0–L18), the third domain H8 needs |
 | v5 | The full airport: 20 stands, rules C11–C25, families T11–T44, staff, operational messages, joint repair of two aircraft |
 | v5.1 | RL-1 as LLM fine-tuning (LoRA, GRPO) on a GPU |

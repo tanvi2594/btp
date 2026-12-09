@@ -101,3 +101,20 @@ def test_full_replanning_keeps_turnarounds_under_way() -> None:
     assert names[:3] == [("turnaround", ("V03a",)), ("turnaround", ("V01a",)), ("operate_bank", ("BANK",))]
     assert ("turnaround", ("V02a",)) not in names  # still pending: operate_bank reaches it
     assert net.order == ()
+
+
+def test_left_shift_order_respects_zero_length_predecessors() -> None:
+    # regression (KeyError in left_shift): a zero-length step starting with a successor
+    # of lower index must still come first; otherwise the order is start, then index
+    from nshtn.schedule.cpsat import _by_start
+
+    preds = {1: [(5, 0)], 2: [], 5: [], 7: [(2, 0)]}
+    at = {1: 100, 2: 50, 5: 100, 7: 90}
+    assert _by_start(preds, preds, at) == [2, 7, 5, 1]
+    # no conflict: the same as sorting by (start, index)
+    plain = {1: [], 2: [(1, 0)], 3: []}
+    times = {1: 10, 2: 20, 3: 15}
+    assert _by_start(plain, plain, times) == sorted(plain, key=lambda j: (times[j], j))
+    # a zero-length cycle does not crash
+    cyc = {1: [(2, 0)], 2: [(1, 0)]}
+    assert sorted(_by_start(cyc, cyc, {1: 5, 2: 5})) == [1, 2]
