@@ -139,9 +139,9 @@ def cmd_run(args: argparse.Namespace) -> None:
         a: len([r for r in _rows(OUT / f"{a}.jsonl").values() if r.get("copy_check")]) for a in arms
     }
 
-    def enqueue_dependent(family: str, seed: int, row: dict[str, Any]) -> None:
+    def enqueue_dependent(family: str, seed: int, row: dict[str, Any], only: str | None = None) -> None:
         for arm in arms:
-            if arm not in PROPOSER_ONLY or (family, seed) in _done(OUT / f"{arm}.jsonl"):
+            if (only and arm != only) or arm not in PROPOSER_ONLY or (family, seed) in _done(OUT / f"{arm}.jsonl"):
                 continue
             if reaches_proposer(row):
                 heapq.heappush(queue, (seed, prio[arm], family, arm))
@@ -160,7 +160,7 @@ def cmd_run(args: argparse.Namespace) -> None:
                     continue
                 if arm in PROPOSER_ONLY:
                     if (f, s) in base:
-                        enqueue_dependent(f, s, base[(f, s)])
+                        enqueue_dependent(f, s, base[(f, s)], only=arm)  # once per arm on a resume
                     continue  # queued when v3_none finishes this episode
                 heapq.heappush(queue, (s, prio[arm], f, arm))
     print(f"{len(queue)} episodes queued over {len(arms)} arm(s) with {args.workers} workers", flush=True)
