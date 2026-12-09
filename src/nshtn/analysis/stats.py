@@ -1,0 +1,142 @@
+"""Statistics for the M8 campaign, in plain Python (no SciPy).
+
+- ``wilson``: score interval for a proportion.
+- ``mcnemar``: exact two-sided McNemar test on paired binary outcomes (a binomial test
+  on the discordant pairs), with the paired risk difference and its Wald interval.
+- ``holm``: Holm's step-down adjustment of a family of p-values.
+- ``wilcoxon``: Wilcoxon signed-rank test on paired differences (zeros dropped, average
+  ranks for ties); exact null distribution up to 30 non-zero pairs, normal approximation
+  with tie and continuity corrections beyond; rank-biserial correlation as effect size.
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+
+Z95 = 1.959963984540054
+
+
+def wilson(k: int, n: int, z: float = Z95) -> tuple[float, float]:
+    if n == 0:
+        return (0.0, 1.0)
+    p = k / n
+    denom = 1 + z * z / n
+    centre = (p + z * z / (2 * n)) / denom
+    half = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / denom
+    return (max(0.0, centre - half), min(1.0, centre + half))
+
+
+def _binom_two_sided(k: int, n: int) -> float:
+    """Exact two-sided binomial test of k successes in n trials at p = 1/2."""
+    if n == 0:
+        return 1.0
+    lo = min(k, n - k)
+    tail = sum(math.comb(n, i) for i in range(lo + 1)) / 2**n
+    return min(1.0, 2 * tail)
+
+
+@dataclass(frozen=True)
+class PairedBinary:
+    n: int  # pairs
+    a_only: int  # pairs where only A succeeded (b)
+    b_only: int  # pairs where only B succeeded (c)
+    both: int
+    neither: int
+    p: float  # exact McNemar, two-sided
+    diff: float  # P(A) - P(B)
+    diff_ci: tuple[float, float]
+
+
+def mcnemar(a: Sequence[bool], b: Sequence[bool], z: float = Z95) -> PairedBinary:
+    if len(a) != len(b):
+        raise ValueError("paired samples differ in length")
+    n = len(a)
+    a_only = sum(1 for x, y in zip(a, b, strict=True) if x and not y)
+    b_only = sum(1 for x, y in zip(a, b, strict=True) if y and not x)
+    both = sum(1 for x, y in zip(a, b, strict=True) if x and y)
+    neither = n - a_only - b_only - both
+    diff = (a_only - b_only) / n if n else 0.0
+    se = math.sqrt(max(0.0, a_only + b_only - (a_only - b_only) ** 2 / n)) / n if n else 0.0
+    return PairedBinary(
+        n,
+        a_only,
+        b_only,
+        both,
+        neither,
+        _binom_two_sided(a_only, a_only + b_only),
+        diff,
+        (diff - z * se, diff + z * se),
+    )
+
+
+def holm(pvalues: Mapping[str, float]) -> dict[str, float]:
+    """Holm-adjusted p-values (monotone, capped at 1)."""
+    order = sorted(pvalues, key=lambda k: pvalues[k])
+    m, running, out = len(order), 0.0, {}
+    for i, key in enumerate(order):
+        running = max(running, min(1.0, (m - i) * pvalues[key]))
+        out[key] = running
+    return out
+
+
+@dataclass(frozen=True)
+class SignedRank:
+    n: int  # non-zero pairs used
+    zeros: int
+    w_plus: float
+    w_minus: float
+    p: float
+    exact: bool
+    r_rb: float  # rank-biserial correlation: (W+ - W-) / (W+ + W-)
+    median_diff: float
+
+
+def _ranks(values: Sequence[float]) -> list[float]:
+    order = sorted(range(len(values)), key=lambda i: values[i])
+    ranks = [0.0] * len(values)
+    i = 0
+    while i < len(order):
+        j = i
+        while j + 1 < len(order) and values[order[j + 1]] == values[order[i]]:
+            j += 1
+        for k in range(i, j + 1):
+            ranks[order[k]] = (i + j) / 2 + 1
+        i = j + 1
+    return ranks
+
+
+def wilcoxon(diffs: Sequence[float], exact_limit: int = 30) -> SignedRank:
+    nonzero = [d for d in diffs if d != 0]
+    zeros = len(diffs) - len(nonzero)
+    n = len(nonzero)
+    median = sorted(diffs)[len(diffs) // 2] if diffs else 0.0
+    if n == 0:
+        return SignedRank(0, zeros, 0.0, 0.0, 1.0, True, 0.0, median)
+    ranks = _ranks([abs(d) for d in nonzero])
+    w_plus = sum(r for r, d in zip(ranks, nonzero, strict=True) if d > 0)
+    w_minus = sum(r for r, d in zip(ranks, nonzero, strict=True) if d < 0)
+    total = w_plus + w_minus
+    r_rb = (w_plus - w_minus) / total if total else 0.0
+    if n <= exact_limit:
+        # exact null distribution over sign flips, on doubled ranks (ties give halves)
+        doubled = [round(2 * r) for r in ranks]
+        counts = {0: 1}
+        for r in doubled:
+            nxt: dict[int, int] = {}
+            for s, c in counts.items():
+                nxt[s] = nxt.get(s, 0) + c
+                nxt[s + r] = nxt.get(s + r, 0) + c
+            counts = nxt
+        observed = round(2 * min(w_plus, w_minus))
+        tail = sum(c for s, c in counts.items() if s <= observed) / 2**n
+        return SignedRank(n, zeros, w_plus, w_minus, min(1.0, 2 * tail), True, r_rb, median)
+    mean = n * (n + 1) / 4
+    ties: dict[float, int] = {}
+    for rank in ranks:
+        ties[rank] = ties.get(rank, 0) + 1
+    var = n * (n + 1) * (2 * n + 1) / 24 - sum(t**3 - t for t in ties.values()) / 48
+    z = (abs(w_plus - mean) - 0.5) / math.sqrt(var) if var > 0 else 0.0
+    p = math.erfc(max(z, 0.0) / math.sqrt(2))
+    return SignedRank(n, zeros, w_plus, w_minus, min(1.0, p), False, r_rb, median)

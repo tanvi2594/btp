@@ -35,7 +35,7 @@ import numpy as np
 
 from nshtn.core.actions import GroundAction
 from nshtn.core.domain import Domain
-from nshtn.core.planner import PartialOrderPlan, deorder, plan, transitive_reduction
+from nshtn.core.planner import PartialOrderPlan, TaskNetwork, deorder, plan, transitive_reduction
 from nshtn.core.state import FluentKey, FluentValue, State
 from nshtn.core.tasks import TaskInstance
 from nshtn.domains.apron import families as fam
@@ -362,6 +362,9 @@ class ApronAdapter:
     def __init__(self, visits: Sequence[str]) -> None:
         self.visits = frozenset(visits)
 
+    def bank_network(self) -> TaskNetwork:
+        return network()
+
     def owner_of(self, action: GroundAction, state: State) -> str | None:
         return next((x for x in action.args if x in self.visits), None)
 
@@ -454,6 +457,7 @@ def run_episode(
     proposer: Proposer | None = None,
     settings: RepairSettings | None = None,
     on_gap: Callable[[Any, TaskInstance], None] | None = None,
+    repair_overrides: dict[str, Any] | None = None,
 ) -> ApronEpisode:
     """Generate, plan, schedule and simulate one bank under a family (T0 by default),
     with the repair loop watching. ``adjust_hidden`` may change the hidden truth before
@@ -528,15 +532,11 @@ def run_episode(
         events=events,
     )
     adapter = ApronAdapter([v.id for v in instance.visits])
-    controller = RepairController(
-        domain,
-        engine,
-        adapter,
-        settings.repair_config(
-            planner.d_max, planner.node_budget, adapter.symmetric_types, procedures(domain, cfg.profile)
-        ),
-        proposer,
-        on_gap,
+    repair_cfg = settings.repair_config(
+        planner.d_max, planner.node_budget, adapter.symmetric_types, procedures(domain, cfg.profile)
     )
+    if repair_overrides:  # baselines and ablations (mode, naive) of the M8 campaign
+        repair_cfg = dataclasses.replace(repair_cfg, **repair_overrides)
+    controller = RepairController(domain, engine, adapter, repair_cfg, proposer, on_gap)
     result = controller.run()
     return ApronEpisode(cfg, instance, planned.plan, result, trace, target.id if target else None, gaps)

@@ -78,6 +78,10 @@ class LadderOutcome:
     certificates: list[FailureCertificate] = field(default_factory=list)
     proposer_calls: int = 0
     report: str = ""
+    # set only under a gate (the "no validation" ablation): what the full validator says
+    # of the proposal the gate let through (None: it would have been admitted too)
+    shadow: Rejection | None = None
+    gated: bool = False
 
 
 def _tried(failure: PlanFailure | None) -> list[MethodTried]:
@@ -107,11 +111,15 @@ class Ladder:
         validator: Validator,
         cfg: LadderConfig,
         proposer: Proposer | None = None,
+        gate: Validator | None = None,
     ) -> None:
         self.site = site
         self.validator = validator
         self.cfg = cfg
         self.proposer = proposer
+        # the "no validation" ablation: the proposer's output passes this gate instead of
+        # the validator (rungs 1 to 4 are the system's own reasoning and keep their checks)
+        self.gate = gate
         self.reuse_refused = 0  # learned-method groundings the validator refused
 
     def run(self, task: TaskInstance, blocked: tuple[Literal, ...] = (), gap_id: str = "gap") -> LadderOutcome:
@@ -290,12 +298,16 @@ class Ladder:
                     break
                 rejections = []
                 for raw in raws:
-                    verdict = self.validator.validate(raw, ctx)
+                    verdict = (self.gate or self.validator).validate(raw, ctx)
                     verdicts.append(verdict)
                     if verdict.admitted:
-                        return LadderOutcome(
+                        outcome = LadderOutcome(
                             "admitted", task, level, "proposer", verdict.proposal, proposer_calls=calls
                         )
+                        if self.gate is not None:  # shadow verdict: recorded, never acted on
+                            outcome.gated = True
+                            outcome.shadow = self.validator.validate(raw, ctx).rejection
+                        return outcome
                     assert verdict.rejection is not None
                     rejections.append(verdict.rejection)
                 feedback.append(_best(rejections))

@@ -24,9 +24,10 @@ deterministic time limit.
 from __future__ import annotations
 
 import dataclasses
+import heapq
 import itertools
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 
 from ortools.sat.python import cp_model
@@ -255,6 +256,32 @@ def left_shift(spec: ScheduleSpec, schedule: Schedule, travel: TravelFn) -> Sche
     return dataclasses.replace(schedule, start=start, end=end)
 
 
+def _topological(steps: Iterable[int], preds: dict[int, list[tuple[int, int]]]) -> list[int]:
+    """Steps in precedence order, lowest index first among the ready ones (step order when
+    every edge goes forward, as in a plan the system built). A cycle is a plan the
+    scheduler cannot model (an unchecked repair can make one): ValueError, never a crash."""
+    succ: dict[int, list[int]] = {}
+    indegree = {j: 0 for j in steps}
+    for j, ps in preds.items():
+        for i, _ in ps:
+            if i in indegree and j in indegree:
+                indegree[j] += 1
+                succ.setdefault(i, []).append(j)
+    ready = [j for j, d in indegree.items() if d == 0]
+    heapq.heapify(ready)
+    order: list[int] = []
+    while ready:
+        i = heapq.heappop(ready)
+        order.append(i)
+        for j in succ.get(i, []):
+            indegree[j] -= 1
+            if indegree[j] == 0:
+                heapq.heappush(ready, j)
+    if len(order) < len(indegree):
+        raise ValueError("the precedence constraints of the plan form a cycle")
+    return order
+
+
 def earliest_starts(spec: ScheduleSpec) -> dict[int, int]:
     """Earliest start of every step from edges, releases and fixed times, ignoring units."""
     preds: dict[int, list[tuple[int, int]]] = {i: [] for i in spec.steps}
@@ -262,7 +289,7 @@ def earliest_starts(spec: ScheduleSpec) -> dict[int, int]:
         preds[j].append((i, lag))
     est: dict[int, int] = {}
     end: dict[int, int] = {}
-    for j in sorted(spec.steps):  # edges go forward in step order
+    for j in _topological(spec.steps, preds):
         if j in spec.fixed_start:
             est[j] = spec.fixed_start[j]
         else:

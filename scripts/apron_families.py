@@ -32,15 +32,16 @@ from nshtn.paths import domain_config_dir
 from nshtn.repair.compiler import install
 from nshtn.repair.proposal import Proposal
 from nshtn.repair.proposers.llm import LLMProposer
-from nshtn.repair.proposers.search import ReferenceProposer
+from nshtn.repair.proposers.search import ReferenceProposer, SearchProposer
 from nshtn.repair.recorder import CaseRecorder
+from nshtn.repair.search import SearchConfig
 from nshtn.repair.settings import load_repair_settings
 from nshtn.rl.policy import LinearPolicy
 from nshtn.rl.proposer import RLProposer
 
 FAMILIES = domain_config_dir("apron") / "v0" / "families"
 _CACHE: dict[str, tuple[ApronConfig, Domain]] = {}
-_LEARNED: dict[str, int] = {}
+_LEARNED: dict[str, Domain] = {}
 
 
 def _setup() -> tuple[ApronConfig, Domain]:
@@ -53,14 +54,17 @@ def _setup() -> tuple[ApronConfig, Domain]:
 RAG_PATHS = {"memory": "runs/memory/cases.jsonl", "procedures": "configs/domains/apron/v0/procedures.yaml"}
 
 
-def _learned(path: str) -> int:
-    """Install the compiled learned methods into this process's domain (once)."""
-    key = f"learned:{path}"
-    if key not in _LEARNED:
+def _learned(path: str) -> Domain:
+    """A fork of this process's domain with the compiled learned methods installed (once
+    per file). The base domain stays without them, so a worker can serve both kinds of
+    episodes in one pool."""
+    if path not in _LEARNED:
         _, domain = _setup()
+        fork = domain.fork()
         with open(path, "rb") as f:
-            _LEARNED[key] = install(domain, pickle.load(f))
-    return _LEARNED[key]
+            install(fork, pickle.load(f))
+        _LEARNED[path] = fork
+    return _LEARNED[path]
 
 
 def run_one(
@@ -74,7 +78,7 @@ def run_one(
     opts = opts or {}
     cfg, domain = _setup()
     if opts.get("learned"):
-        _learned(opts["learned"])
+        domain = _learned(opts["learned"])
     family: FamilySpec = load_family(FAMILIES / f"{family_id}.yaml")
     settings = load_repair_settings()
     overrides = {k: opts[k] for k in ("attempts_per_level", "levels") if opts.get(k)}
@@ -101,7 +105,16 @@ def run_one(
         log_dir = Path(opts.get("log_dir") or llm.log_dir)
         proposer = LLMProposer(llm, log_path=log_dir / f"{family_id}-{seed}.jsonl")
     elif proposer_name == "rl":
-        proposer = RLProposer(LinearPolicy.load(Path(opts["weights"])), domain, seed=seed)
+        weights = opts["weights"]
+        policy = LinearPolicy() if weights == "uniform" else LinearPolicy.load(Path(weights))
+        proposer = RLProposer(policy, domain, seed=seed)
+    elif proposer_name == "search_budget":  # H5: search over the whole library at the LLM's time budget
+        budget = opts.get("search_budget") or {"node_budget": 20000, "wall_s": 30.0}
+        proposer = SearchProposer(
+            SearchConfig(max_len=settings.k_max, node_budget=budget["node_budget"], wall_s=budget["wall_s"]),
+            ApronAdapter.symmetric_types,
+            library=True,
+        )
     traps: list[dict[str, Any]] = []
     recorder = (
         CaseRecorder(record / f"{family_id}-{seed}.jsonl", {"family": family_id, "seed": seed}) if record else None
@@ -134,7 +147,19 @@ def run_one(
 
     t0 = time.perf_counter()
     try:
-        ep = run_episode(cfg, seed, family=family, domain=domain, proposer=proposer, settings=settings, on_gap=on_gap)
+        overrides = {k: opts[k] for k in ("mode", "naive") if opts.get(k)}
+        ep = run_episode(
+            cfg,
+            seed,
+            family=family,
+            domain=domain,
+            proposer=proposer,
+            settings=settings,
+            on_gap=on_gap,
+            repair_overrides=overrides,
+        )
+    except KeyError as exc:  # a KeyError is a bug, not a missing target
+        return {"family": family_id, "seed": seed, "status": "error", "reason": f"KeyError: {exc}"[:400]}
     except LookupError as exc:  # no visit matches the family's target in this instance
         return {"family": family_id, "seed": seed, "status": "no_target", "reason": str(exc)}
     except Exception as exc:  # a crash is a result too: record it and keep the batch going
@@ -153,6 +178,11 @@ def run_one(
                 "rejections": r.get("rejections", []),
                 "proposer_rejections": r.get("proposer_rejections", []),
                 "proposer_calls": r.get("proposer_calls", 0),
+            }
+            | {
+                k: r[k]
+                for k in ("churn", "remaining", "gated", "shadow", "repair_step_failed", "repair_step_stage", "owners")
+                if k in r
             }
             for r in res.repairs
         ],
@@ -178,7 +208,9 @@ def main() -> None:
     ap.add_argument("--families", nargs="+", default=[f"T{i}" for i in range(1, 11)])
     ap.add_argument("--seeds", type=int, default=20)
     ap.add_argument("--first-seed", type=int, default=0)
-    ap.add_argument("--proposer", choices=["reference", "llm", "rl", "none"], default="reference")
+    ap.add_argument("--proposer", choices=["reference", "llm", "rl", "search_budget", "none"], default="reference")
+    ap.add_argument("--mode", choices=["v3", "static", "replan"], default="v3", help="baselines of the M8 campaign")
+    ap.add_argument("--naive", action="store_true", help="no validation of the proposer's output (ablation)")
     ap.add_argument("--workers", type=int, default=6)
     ap.add_argument("--out", type=Path, default=Path("runs/m4_gate.jsonl"))
     ap.add_argument("--model", default=None, help="override the model in configs/llm.yaml")
@@ -197,6 +229,8 @@ def main() -> None:
         "log_dir": args.log_dir,
         "attempts_per_level": args.attempts,
         "levels": args.levels,
+        "mode": args.mode if args.mode != "v3" else None,
+        "naive": args.naive,
     }
     jobs = [
         (f, s, args.proposer, args.model, args.record, opts)

@@ -60,6 +60,12 @@ class GapContext:
 @dataclass(frozen=True)
 class ValidatorConfig:
     enabled: frozenset[int] = frozenset(range(1, 11)) - {9}  # check 9 needs the corpus (M10)
+    check4_rules: bool = True  # False: check 4 only types the arguments (the "no validation" gate)
+
+
+# the gate of the "no validation" ablation: a proposal only has to parse, address its
+# task, name library actions and give them existing objects of the right types
+FORMAT_ONLY = ValidatorConfig(enabled=frozenset({1, 2, 3, 4}), check4_rules=False)
 
 
 def _reject(check: int, message: str, rule: str | None = None, action: int | None = None) -> Rejection:
@@ -106,7 +112,7 @@ class Validator:
         for check, fn in (
             (2, lambda: self._same_task(proposal, ctx)),
             (3, lambda: self._membership(actions, ctx)),
-            (4, lambda: self._arguments(actions, ctx)),
+            (4, lambda: self._arguments(actions, ctx, self.config.check4_rules)),
             (5, lambda: self._executable(actions, ctx)),
             (6, lambda: self._local_goal(actions, ctx)),
             (7, lambda: self._preservation(actions, ctx)),
@@ -150,10 +156,10 @@ class Validator:
         return None
 
     @staticmethod
-    def _arguments(actions: Sequence[GroundAction], ctx: GapContext) -> Rejection | None:
+    def _arguments(actions: Sequence[GroundAction], ctx: GapContext, rules: bool = True) -> Rejection | None:
         domain, state = ctx.domain, ctx.state
         rule_ctx = domain.rule_context(state)
-        check4 = [r for r in domain.rules if 4 in r.checks]
+        check4 = [r for r in domain.rules if 4 in r.checks] if rules else []
         for i, a in enumerate(actions):
             problem = domain.check_args(state, a.name, a.args)
             if problem:

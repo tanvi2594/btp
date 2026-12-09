@@ -1,0 +1,137 @@
+"""M8: the paired evaluation campaign (baselines, ablations and the system on fresh seeds).
+
+Every arm runs the same (family, seed) instances, so outcomes are paired. Seeds 20-49
+were never used for recording, memory, learned methods or RL training (those used 5-19).
+
+    uv run python scripts/m8.py run --workers 10                 # all arms, resumable
+    uv run python scripts/m8.py run --arms v3_none static --seeds 5
+    uv run python scripts/m8.py list
+
+Results: runs/m8/<arm>.jsonl, one line per episode (as scripts/apron_families.py writes
+them, plus the arm's name). The analysis is scripts/m8_analyse.py.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from concurrent.futures import ProcessPoolExecutor, as_completed
+from pathlib import Path
+from typing import Any
+
+sys.path.insert(0, str(Path(__file__).parent))
+from apron_families import run_one
+
+OUT = Path("runs/m8")
+FAMILIES = [f"T{i}" for i in range(1, 11)]
+SFT_GRPO = "runs/rl/grpo_sft.npz"
+LEARNED = "runs/memory/learned_methods.pkl"
+# the LLM's mean latency per call in the live run (about 2 s); 4 calls per level as for the LLM
+LLM_BUDGET = {"node_budget": 50_000, "wall_s": 2.5}
+
+# name -> (proposer, options, families or None for T1-T10, what it is)
+ARMS: dict[str, tuple[str, dict[str, Any], list[str] | None, str]] = {
+    "t0": ("none", {}, ["T0"], "undisturbed bank: which instances can be flown at all"),
+    "static": ("none", {"mode": "static"}, None, "baseline: static HTN execution, no recovery"),
+    "replan": ("none", {"mode": "replan"}, None, "baseline: full replanning of the bank with the encoded library"),
+    "v3_none": ("none", {}, None, "v3 symbolic: encoded alternatives, planner, reschedule, search; no proposer"),
+    "v3_learned_rl": (
+        "rl",
+        {"weights": SFT_GRPO, "learned": LEARNED},
+        None,
+        "v3 complete on the CPU: learned methods at rung 2, RL-1 (SFT+GRPO) on the last rung",
+    ),
+    "v3_rl": ("rl", {"weights": SFT_GRPO}, None, "v3 with RL-1 (SFT+GRPO) on the last rung"),
+    "naive_rl": (
+        "rl",
+        {"weights": SFT_GRPO, "naive": True},
+        None,
+        "ablation: RL-1's first proposal executed without validation",
+    ),
+    "v3_learned": ("none", {"learned": LEARNED}, None, "v3 with learned methods, no proposer"),
+    "v3_uniform": ("rl", {"weights": "uniform"}, None, "v3 with an untrained (uniform) policy on the last rung"),
+    "naive_uniform": (
+        "rl",
+        {"weights": "uniform", "naive": True},
+        None,
+        "ablation: an untrained policy's first proposal executed without validation",
+    ),
+    "search_llm_budget": (
+        "search_budget",
+        {"search_budget": LLM_BUDGET},
+        None,
+        "H5: search over the whole library at the LLM's time per call, on the last rung",
+    ),
+    "oracle": ("reference", {}, None, "upper bound: exhaustive reference proposer on the last rung"),
+}
+
+
+def _done(path: Path) -> set[tuple[str, int]]:
+    if not path.exists():
+        return set()
+    out = set()
+    for line in path.read_text(encoding="utf-8").splitlines():
+        try:
+            r = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        out.add((r["family"], r["seed"]))
+    return out
+
+
+def _job(arm: str, family: str, seed: int) -> dict[str, Any]:
+    proposer, opts, _, _ = ARMS[arm]
+    row = run_one(family, seed, proposer, None, None, dict(opts))
+    row["arm"] = arm
+    return row
+
+
+def cmd_run(args: argparse.Namespace) -> None:
+    OUT.mkdir(parents=True, exist_ok=True)
+    arms = args.arms or list(ARMS)
+    seeds = range(args.first_seed, args.first_seed + args.seeds)
+    jobs: list[tuple[str, str, int]] = []
+    for arm in arms:
+        done = _done(OUT / f"{arm}.jsonl")
+        families = args.families or ARMS[arm][2] or FAMILIES
+        if ARMS[arm][2]:
+            families = ARMS[arm][2]  # an arm with its own families (t0) keeps them
+        jobs += [(arm, f, s) for f in families for s in seeds if (f, s) not in done]
+    print(f"{len(jobs)} episodes to run over {len(arms)} arm(s) with {args.workers} workers", flush=True)
+    with ProcessPoolExecutor(max_workers=args.workers) as pool:
+        futures = {pool.submit(_job, *j): j for j in jobs}
+        for fut in as_completed(futures):
+            arm, family, seed = futures[fut]
+            try:
+                row = fut.result()
+            except Exception as exc:  # a dead worker: record it, keep the campaign going
+                row = {"arm": arm, "family": family, "seed": seed, "status": "error", "reason": repr(exc)[:400]}
+            with (OUT / f"{arm}.jsonl").open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps(row) + "\n")
+            print(arm, family, seed, row["status"], row.get("wall_s", ""), row.get("reason", "")[:100], flush=True)
+
+
+def cmd_list(_: argparse.Namespace) -> None:
+    for name, (proposer, opts, _, what) in ARMS.items():
+        n = len(_done(OUT / f"{name}.jsonl"))
+        print(f"{name:18} {n:4} done  proposer={proposer:13} {json.dumps(opts):70} {what}")
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    r = sub.add_parser("run")
+    r.add_argument("--arms", nargs="+", choices=list(ARMS))
+    r.add_argument("--families", nargs="+")
+    r.add_argument("--first-seed", type=int, default=20)
+    r.add_argument("--seeds", type=int, default=30)
+    r.add_argument("--workers", type=int, default=10)
+    r.set_defaults(fn=cmd_run)
+    sub.add_parser("list").set_defaults(fn=cmd_list)
+    args = ap.parse_args()
+    args.fn(args)
+
+
+if __name__ == "__main__":
+    main()
