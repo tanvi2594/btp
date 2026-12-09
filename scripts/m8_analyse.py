@@ -75,10 +75,22 @@ def pct(k: int, n: int) -> str:
     return f"{k}/{n} ({100 * k / n:.0f}%, CI {100 * lo:.0f}-{100 * hi:.0f})" if n else "-"
 
 
-def first_churn(r: dict[str, Any]) -> tuple[int, int] | None:
+THROUGHPUT_COMPARISONS = [
+    ("v3_none", "static", "throughput: local repair vs no recovery"),
+    ("v3_none", "replan", "throughput: local repair vs full replanning"),
+    ("v3_learned_rl", "v3_none", "throughput: complete CPU system vs symbolic v3"),
+    ("v3_rl", "naive_rl", "throughput: validation vs none (same proposer)"),
+]
+
+STRUCTURAL = {"method_gap", "new_branch", "encoded_alternative", "full_replan"}
+
+
+def first_change(r: dict[str, Any]) -> dict[str, Any] | None:
+    """The first repair that changed the plan's structure (not a deadline waiver or a
+    reschedule, which the two arms share)."""
     for rep in r.get("repairs", []):
-        if rep.get("churn") is not None:
-            return rep["churn"], rep.get("remaining") or 0
+        if rep.get("outcome") in STRUCTURAL and rep.get("churn") is not None:
+            return dict(rep)
     return None
 
 
@@ -161,18 +173,83 @@ def analyse_m8(seeds: range) -> tuple[dict[str, Any], list[str]]:
     res["tests"] = tests
     md.append("")
 
+    # 3b. throughput and punctuality: aircraft that actually departed (a stopped episode
+    # counts those that pushed back before the stop), and delays where both arms complete
+    res["throughput"] = {"arms": {}, "tests": {}}
+    md += [
+        "| Arm | Departed / scheduled | Mean departed per bank | Median off-block delay (completed) | "
+        "Late > 15 min (completed) |",
+        "|---|---|---|---|---|",
+    ]
+
+    def departed(r: dict[str, Any]) -> tuple[int, int]:
+        m = r.get("metrics") or {}
+        return int(m.get("departed", 0)), int(m.get("departures", 0))
+
+    for a, rows in arms.items():
+        dep = [departed(rows[k]) for k in common]
+        done = [rows[k].get("metrics") or {} for k in common if ok(rows[k])]
+        delays = [m.get("offblock_delay_median_s", 0) / 60 for m in done]
+        late = [m.get("late_15min_share", 0) for m in done]
+        tot_d, tot_s = sum(d for d, _ in dep), sum(s for _, s in dep)
+        res["throughput"]["arms"][a] = {
+            "departed": tot_d,
+            "scheduled": tot_s,
+            "share": tot_d / tot_s if tot_s else 0.0,
+            "mean_per_bank": tot_d / len(dep) if dep else 0.0,
+            "delay_median_min": st.median(delays) if delays else None,
+            "late_share_mean": st.mean(late) if late else None,
+        }
+        md.append(
+            f"| {ARM_LABEL[a]} | {tot_d}/{tot_s} ({100 * tot_d / max(1, tot_s):.0f}%) | "
+            f"{tot_d / max(1, len(dep)):.1f} | "
+            f"{(st.median(delays) if delays else 0):.1f} min | {100 * (st.mean(late) if late else 0):.0f}% |"
+        )
+    md.append("")
+    for a, b, q in THROUGHPUT_COMPARISONS:
+        if a not in arms or b not in arms:
+            continue
+        diffs = [departed(arms[a][k])[0] - departed(arms[b][k])[0] for k in common]
+        w = wilcoxon(diffs)
+        both = [k for k in common if ok(arms[a][k]) and ok(arms[b][k])]
+        ddiff = [
+            (
+                (arms[a][k].get("metrics") or {}).get("offblock_delay_median_s", 0)
+                - (arms[b][k].get("metrics") or {}).get("offblock_delay_median_s", 0)
+            )
+            / 60
+            for k in both
+        ]
+        wd = wilcoxon(ddiff) if any(ddiff) else None
+        res["throughput"]["tests"][f"{a} vs {b}"] = {
+            "question": q,
+            "mean_diff": st.mean(diffs) if diffs else 0.0,
+            "more": sum(d > 0 for d in diffs),
+            "fewer": sum(d < 0 for d in diffs),
+            "wilcoxon": w.__dict__,
+            "delay_pairs": len(both),
+            "delay_median_diff_min": st.median(ddiff) if ddiff else None,
+            "delay_wilcoxon": wd.__dict__ if wd else None,
+        }
+        md.append(
+            f"- {q}: {ARM_LABEL[a]} departs {st.mean(diffs) if diffs else 0:+.2f} aircraft per bank vs "
+            f"{ARM_LABEL[b]} (more in {sum(d > 0 for d in diffs)}, fewer in {sum(d < 0 for d in diffs)} of "
+            f"{len(diffs)}; Wilcoxon p={w.p:.2g}, r={w.r_rb:.2f}). Where both complete ({len(both)}): median "
+            f"off-block delay difference {st.median(ddiff) if ddiff else 0:+.1f} min"
+            + (f" (p={wd.p:.2g})." if wd else ".")
+        )
+    md.append("")
+
     # 4. H3: plan churn of the first repair, v3 vs full replanning
     res["churn"] = {}
     if "replan" in arms and "v3_none" in arms:
         pairs = []
         for k in common:
-            c3, cr = first_churn(arms["v3_none"][k]), first_churn(arms["replan"][k])
-            if (
-                c3
-                and cr
-                and arms["v3_none"][k].get("repairs", [{}])[0].get("trigger")
-                == arms["replan"][k].get("repairs", [{}])[0].get("trigger")
-            ):
+            a, b = first_change(arms["v3_none"][k]), first_change(arms["replan"][k])
+            # the same disruption seen at the same kind of trigger by both arms
+            if a and b and a.get("trigger") == b.get("trigger") and a.get("owner") == b.get("owner"):
+                c3 = (a["churn"], a.get("remaining") or 0)
+                cr = (b["churn"], b.get("remaining") or 0)
                 pairs.append((k, c3, cr))
         if pairs:
             diffs = [cr[0] - c3[0] for _, c3, cr in pairs]

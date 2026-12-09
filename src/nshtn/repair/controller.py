@@ -243,25 +243,31 @@ class _Site:
     def replan_all(self) -> Splice | Rejection:
         """Full replanning (baseline): the planner runs again on the whole problem (the
         bank's top network) from now, with the encoded library, and its plan replaces
-        every step not yet started. Work already done is skipped, as in any re-refinement."""
+        every step not yet started. Work under way is finished as planned (an operator does
+        not abandon a fuelling midway, and the library has no method to resume one); work
+        already done is skipped, as in any re-refinement."""
         engine, adapter, cfg = self.c.engine, self.c.adapter, self.c.cfg
         unstarted = [i for i in sorted(engine.actions) if i not in engine.started]
-        # from scratch: a unit whose service is finished is released first (replanning
-        # skips finished tasks, and with them their releases); a unit still needed to end a
-        # service (stairs to end boarding) stays attached and is replanned with it; then
-        # the whole bank is replanned
         paths = {s.index: s.task_path for s in engine.plan.steps}
+        under_way = {paths[j][-1] for j in engine.started if paths.get(j)}
+        # kept, in order, before the replanned work: the remaining steps of a task under way
+        # (until one is no longer executable, e.g. its unit failed: then that task is
+        # replanned), and the release of a unit whose task is finished (replanning skips
+        # finished tasks and with them their releases); a unit still needed to end a
+        # service (stairs to end boarding) stays attached and is replanned with it
         tails: list[int] = []
+        broken: set[str] = set()
         start = self.state
         for i in unstarted:
-            a = engine.actions[i]
-            if (
-                adapter.committed(a, self.state)
-                and self._task_done(paths.get(i, ()), start)
-                and self.domain.applicable(start, a, temporal=False).ok
-            ):
+            a, path = engine.actions[i], paths.get(i, ())
+            task = path[-1] if path else None
+            finishing = task is not None and task in under_way and task not in broken
+            release = adapter.committed(a, self.state) and self._task_done(path, start)
+            if (finishing or release) and self.domain.applicable(start, a, temporal=False).ok:
                 tails.append(i)
                 start = self.domain.apply(start, a)
+            elif finishing and task is not None:
+                broken.add(task)
         # the owners whose work is not finished (the bank network alone would leave out
         # those whose top task has already begun), in the order in which they finish under
         # the current schedule, which is the order the planner needs: an aircraft still on
