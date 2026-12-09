@@ -16,6 +16,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 import matplotlib
+import matplotlib.ticker
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
@@ -754,6 +755,29 @@ def fig_m8_arms() -> None:
     save(fig, "m8_arms")
 
 
+def fig_m8_throughput() -> None:
+    tp = m8_analysis().get("m8", {}).get("throughput", {})
+    arms = tp.get("arms", {})
+    names = [a for a in M8_ORDER if a in arms]
+    if not names:
+        return
+    fig, ax = plt.subplots(figsize=(6.8, 0.42 * (len(names) + 1) + 0.9))
+    rows = [(M8_LABEL[a], arms[a]) for a in names]
+    if tp.get("t0"):
+        rows.append(("T0, no disruption (reference)", tp["t0"]))
+    for i, (label, d) in enumerate(rows):
+        ref = label.startswith("T0")
+        ax.barh(i, 100 * d["share"], height=0.56, color=NEUTRAL if ref else SERIES[0], edgecolor="white")
+        ax.text(100 * d["share"] + 1.0, i, f"{d['departed']}/{d['scheduled']}", va="center", fontsize=7.5, color=INK2)
+    ax.set_yticks(range(len(rows)), [r[0] for r in rows])
+    ax.invert_yaxis()
+    ax.set_xlim(0, 105)
+    ax.set_xlabel("scheduled departures that pushed back (%); a stopped bank counts those before the stop")
+    style(ax, "x")
+    ax.set_title("M8: throughput by arm on the same 200 disrupted banks")
+    save(fig, "m8_throughput")
+
+
 def fig_m8_family() -> None:
     m8 = m8_analysis().get("m8", {})
     fams, arms = m8.get("families", {}), m8.get("arms", {})
@@ -801,6 +825,9 @@ def fig_m8_churn() -> None:
     ax.set_ylim(1.6, -0.7)
     ax.set_xlabel("unstarted actions changed by the first repair (log scale; 0 shown at the left edge)")
     style(ax, "x")
+    ticks = [t for t in (1, 3, 10, 30, 100, 300, 1000, 3000) if t <= 2 * max(max(p[2], p[4]) for p in pairs)]
+    ax.set_xticks(ticks, [str(t) for t in ticks])
+    ax.xaxis.set_minor_formatter(matplotlib.ticker.NullFormatter())
     w = ch.get("wilcoxon", {})
     ax.set_title(f"H3: plan churn, {len(pairs)} paired episodes (Wilcoxon p = {w.get('p', float('nan')):.2g})")
     save(fig, "m8_churn")
@@ -907,6 +934,7 @@ def main() -> None:
         fig_last_rung,
         fig_m8_arms,
         fig_m8_family,
+        fig_m8_throughput,
         fig_m8_churn,
         fig_m8_h2,
         fig_lofo,

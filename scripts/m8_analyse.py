@@ -205,6 +205,25 @@ def analyse_m8(seeds: range) -> tuple[dict[str, Any], list[str]]:
             f"{tot_d / max(1, len(dep)):.1f} | "
             f"{(st.median(delays) if delays else 0):.1f} min | {100 * (st.mean(late) if late else 0):.0f}% |"
         )
+    t0_rows = list(t0.values())
+    if t0_rows:
+        dep = [departed(r) for r in t0_rows]
+        done = [r.get("metrics") or {} for r in t0_rows if ok(r)]
+        delays = [m.get("offblock_delay_median_s", 0) / 60 for m in done]
+        late = [m.get("late_15min_share", 0) for m in done]
+        tot_d, tot_s = sum(d for d, _ in dep), sum(s for _, s in dep)
+        res["throughput"]["t0"] = {
+            "departed": tot_d,
+            "scheduled": tot_s,
+            "share": tot_d / tot_s if tot_s else 0.0,
+            "delay_median_min": st.median(delays) if delays else None,
+            "late_share_mean": st.mean(late) if late else None,
+        }
+        md.append(
+            f"| T0, no disruption ({len(t0_rows)} banks) | {tot_d}/{tot_s} ({100 * tot_d / max(1, tot_s):.0f}%) | "
+            f"{tot_d / max(1, len(dep)):.1f} | {(st.median(delays) if delays else 0):.1f} min | "
+            f"{100 * (st.mean(late) if late else 0):.0f}% |"
+        )
     md.append("")
     for a, b, q in THROUGHPUT_COMPARISONS:
         if a not in arms or b not in arms:

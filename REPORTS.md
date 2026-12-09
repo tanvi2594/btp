@@ -410,7 +410,7 @@ Tests: **257 pass** (192 unit and property, 65 integration; `ruff` and `mypy` cl
 
 ### What changed
 
-- **Baselines in the controller.** `mode: static` (no recovery: the first disruption that breaks the plan stops the episode) and `mode: replan` (full replanning: the whole remaining bank is replanned from the predicted state with the encoded library, every unstarted step replaced). Attached units that can be released now are released first; turnarounds already under way are added to the bank network explicitly, first and in the order they finish under the current schedule; a unit is released early only if its task is finished; a replan that returns the same plan counts as a failure. The baseline took three corrections, each found in the campaign's rows (begun turnarounds dropped and reported as completed; planned in name order, failing at occupied stands; stairs released while still needed); the replanning arm was rerun from scratch after each. PLAN A38.
+- **Baselines in the controller.** `mode: static` (no recovery: the first disruption that breaks the plan stops the episode) and `mode: replan` (full replanning: the whole remaining bank is replanned from the predicted state with the encoded library, every unstarted step replaced). Attached units that can be released now are released first; turnarounds already under way are added to the bank network explicitly, first and in the order they finish under the current schedule; a unit is released early only if its task is finished; a replan that returns the same plan counts as a failure. Work under way is finished, not abandoned. The baseline took four corrections, each found in the campaign's rows (begun turnarounds dropped and reported as completed; planned in name order, failing at occupied stands; stairs released while still needed; work under way abandoned, which the library cannot resume); the replanning arm was rerun from scratch after each. PLAN A38.
 - **No-validation ablation** (`--naive`): the proposer's output passes only a format gate (checks 1-3 and argument types) and a lookahead on physical preconditions; the full validator runs as a shadow verdict; the simulator still refuses a rule-breaking step at dispatch (recorded as a repair-step failure). PLAN A39.
 - **Metrics.** Plan churn of each repair (actions removed plus added among unstarted steps, and the remaining plan's size), and per episode the outbound aircraft that actually pushed back. PLAN A40.
 - **Statistics** (`nshtn/analysis/stats.py`): Wilson intervals, exact McNemar with the paired risk difference, Holm, Wilcoxon signed-rank (exact up to 30 non-zero pairs) with the rank-biserial effect size; unit-tested. PLAN A43.
@@ -444,4 +444,29 @@ Tests: **257 pass** (192 unit and property, 65 integration; `ruff` and `mypy` cl
 - Seen vs unseen: +25 points (95% CI 11.5-38.5), exact McNemar p = 0.0018; unseen vs untrained p = 4.8e-07; unseen vs search p = 0.25.
 - The loss is in T5 (MEL procedure) and T6 (tail swap): 10 of 10 when seen, 0 of 10 when left out (search: 0). Families whose repairs reuse other families' actions (T1, T4, T7, T9) lose nothing.
 
-<!-- M8 RESULTS -->
+### v3.1 results (M8: 200 paired episodes, T1-T10 on seeds 20-39)
+
+| Arm | Completed | Departed / scheduled | Proposer calls |
+|---|---|---|---|
+| static | 17/200 (8%) | 391/2310 (17%) | 0 |
+| full replanning | 31/200 (16%) | 571/2310 (25%) | 0 |
+| v3 symbolic | 88/200 (44%) | 1368/2310 (59%) | 0 |
+| RL-1 without validation | 83/200 (42%) | 1353/2310 (59%) | 645 |
+| v3 + RL-1 | 109/200 (54%) | 1713/2310 (74%) | 298 |
+| v3 + search at the LLM's budget | 88/200 (44%) | 1368/2310 (59%) | 285 |
+| v3 + learned methods + RL-1 | 108/200 (54%) | 1712/2310 (74%) | 262 |
+| v3 + reference oracle | 109/200 (54%) | 1717/2310 (74%) | 183 |
+
+- H1: local repair vs no recovery: v3 symbolic vs static: +35.5 pp (+28.9 to +42.1), McNemar p = 8.5 × 10⁻²², Holm 7.6 × 10⁻²¹.
+- H1: local repair vs full replanning: v3 symbolic vs full replanning: +28.5 pp (+21.4 to +35.6), McNemar p = 4.5 × 10⁻¹³, Holm 3.6 × 10⁻¹².
+- baseline: replanning vs no recovery: full replanning vs static: +7.0 pp (+3.5 to +10.5), McNemar p = 0.00012, Holm 0.00037.
+- last rung: RL-1 policy vs none: v3 + RL-1 vs v3 symbolic: +10.5 pp (+6.3 to +14.7), McNemar p = 9.5 × 10⁻⁷, Holm 5.7 × 10⁻⁶.
+- H4: learned methods at rung 2: v3 + learned methods + RL-1 vs v3 + RL-1: -0.5 pp (-1.5 to +0.5), McNemar p = 1, Holm 1.
+- complete CPU system vs symbolic v3: v3 + learned methods + RL-1 vs v3 symbolic: +10.0 pp (+5.6 to +14.4), McNemar p = 1.1 × 10⁻⁵, Holm 4.4 × 10⁻⁵.
+- H2: validation vs none (same proposer): v3 + RL-1 vs RL-1 without validation: +13.0 pp (+8.3 to +17.7), McNemar p = 3.0 × 10⁻⁸, Holm 2.1 × 10⁻⁷.
+- H5: library search at the LLM's budget vs RL-1: v3 + search at the LLM's budget vs v3 + RL-1: -10.5 pp (-14.7 to -6.3), McNemar p = 9.5 × 10⁻⁷, Holm 5.7 × 10⁻⁶.
+- headroom: oracle vs complete CPU system: v3 + reference oracle vs v3 + learned methods + RL-1: +0.5 pp (-0.5 to +1.5), McNemar p = 1, Holm 1.
+- H3: first structural repair, 18 pairs: median churn 35 (v3) vs 321 (replanning), Wilcoxon p = 7.6 × 10⁻⁶.
+- H2 shadow verdicts: 342/408 (84%) unchecked proposals would have been rejected; repair-step failures {'rule/dispatch': 37, 'precondition/lookahead': 187}.
+- Throughput: v3 symbolic +4.9 aircraft per bank vs static, +4.0 vs replanning; no delay difference where both complete.
+- T2 is the exception: replanning 14/20, v3 9/20 (two aircraft conflict over a unit).

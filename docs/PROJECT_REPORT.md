@@ -28,7 +28,7 @@
   - Recipes learned from earlier repairs solved the test mornings as well as the perfect oracle, with no LLM at all.
   - A small policy trained by reinforcement learning on the validator's verdicts proposed an accepted fix at the first try in 43 of 48 test problems, and, used in place of the LLM, completed 43 of 50 test mornings, as many as the perfect oracle.
   - The complete system (learned recipes, then search, then the LLM with retrieval) completed 43 of 50 test mornings and needed the LLM for only 2 of 50 problems.
-- **Fair comparison (§7b).** <!-- M8 PLAIN -->
+- **Fair comparison (§7b).** On 200 disrupted mornings never used before, the repair system got 74% of the scheduled flights out, against 17% with no recovery and 25% when the whole morning was replanned with the existing recipes; it completed 54% of the mornings in full, against 8% and 16%. Without the validator, the same fix-suggesting policy completed fewer mornings, and 84% of its unchecked suggestions were wrong.
 - **Unseen disruption types (§7b).** The learning policy, trained without one kind of disruption, still fixed 33 of 48 problems of that kind (45 when it had seen it), about as many as plain search; it fixed none of the problems that need a procedure no other disruption uses. That is where the LLM's general knowledge is still needed.
 - **A second domain (§7b).** In a warehouse with four new kinds of disruption, the same repair loop, unchanged, completed all 120 disrupted runs; replanning everything completed 30 (only where an encoded alternative existed), and without the validator, every run of one family shipped orders without labels, which its rules forbid.
 
@@ -242,7 +242,26 @@ Everything learned comes from the training mornings (seeds 5-19); everything is 
 
 ## 7b. Results: fair comparison, unseen disruption types, a second domain
 
-**Fair comparison (v3.1).** <!-- M8 SECTION -->
+**Fair comparison (v3.1).** Every approach was run on the same 200 disrupted mornings (10 disruption types × 20 new mornings), so each comparison is like-for-like.
+
+| Approach | Mornings fully completed | Scheduled flights that left |
+|---|---|---|
+| Do nothing (stop at the first problem) | 17 of 200 (8%) | 17% |
+| Replan the whole morning with the existing recipes | 31 of 200 (16%) | 25% |
+| Our repair loop, symbolic steps only | 88 of 200 (44%) | 59% |
+| Learning policy, fixes used without checking | 83 of 200 (42%) | 59% |
+| Our repair loop + learning policy | 109 of 200 (54%) | 74% |
+| Our repair loop + extra search instead of the policy | 88 of 200 (44%) | 59% |
+| Complete system (learned recipes + policy) | 108 of 200 (54%) | 74% |
+| Our repair loop + perfect oracle (upper bound) | 109 of 200 (54%) | 74% |
+| (No disruption at all, for reference) | 16 of 20 mornings | 93% |
+
+- **Repair beats doing nothing and beats replanning everything.** Our loop completed 88 mornings against 17 and 31, and got about 4 more flights out per morning than either. Delays of the flights that did leave were the same.
+- **Checking the fixes matters.** The same learning policy completed 109 mornings with the validator and 83 without; 84% of the fixes it used unchecked would have been rejected, and 37 of them broke a safety rule when they were tried. The losses are in the hardest types (defects, tail swaps, crew): 3 against 29 mornings.
+- **Repair changes far less of the plan.** Where both made a change for the same aircraft, our loop changed a median of 35 future steps, replanning 321.
+- **The learning policy is the useful last step.** It added 21 mornings, all of the defect and tail-swap types. Spending the same time on extra search added nothing, and the perfect oracle did only one morning better.
+- **Where replanning wins.** When a ground power unit fails (T2), replanning completed 14 of 20 against our 9: fixing one aircraft at a time cannot move other aircraft's work, and replanning the whole morning can. That is why the next version (v3.3) adds full replanning as the last symbolic step.
+- **Checks.** Fifteen runs repeated as a check gave exactly the same result. Eight runs disturbed while the computer slept were thrown away and run again.
 
 **Unseen disruption types (v3.2).** The small learning policy was trained eight times, each time without one of the eight disruption types, and tested on the type it had not seen.
 
