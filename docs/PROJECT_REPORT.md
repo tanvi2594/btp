@@ -1,6 +1,6 @@
 # Adaptive Neuro-Symbolic HTN Planning with LLM-Guided Local Repair
 
-*Project I16 (MCD411 and its continuation), Department of Mechanical Engineering, IIT Delhi. Suhani Bansal (2023ME20411) and Tanvi Nagar (2023ME20717); supervisor Prof. Shaurya Shriyam. Status report of 8 December 2026: the whole project to date, from the first prototype to the final-phase implementation.*
+*Project I16 (MCD411 and its continuation), Department of Mechanical Engineering, IIT Delhi. Suhani Bansal (2023ME20411) and Tanvi Nagar (2023ME20717); supervisor Prof. Shaurya Shriyam. Status report of 9 December 2026: the whole project to date, from the first prototype to the final-phase implementation.*
 
 ## 1. In plain terms
 
@@ -8,12 +8,13 @@
 
 **The idea.** Keep planning symbolic. Ask the LLM only when execution reveals a task that no recipe can do, ask it only about that one task, let it propose only 1 to 4 actions from a fixed list, and let a symbolic **validator** decide whether the proposal may enter the plan. If nothing safe exists, **stop safely** and say why. Store accepted repairs as new recipes so the same failure no longer needs the LLM.
 
-**What has been built, in four versions.**
+**What has been built, in four versions and three extensions.**
 
 1. A small chemistry prototype that reproduced HTN mechanics.
 2. The mid-term system: the plan-execute-repair-validate loop on a synthetic COVID-19 laboratory (10 samples, 7 scenarios, a 7-check validator).
 3. The end-term system: a realistic RT-PCR laboratory (21 tasks, 39 methods, 58 actions, 24 specimens per instance, about 10^42 possible observation outcomes per shift), an 8-check validator that also protects completed work, reuse of accepted repairs, escalation and safe stop, and 19 disruption families all verified. Designs for a warehouse, an airport apron and a revised pipeline ("v3").
 4. **The final-phase system (this repository):** the airport apron (Domain C) and the v3 pipeline built for real, in which the LLM is a *certified last resort*: a problem first goes through other recipes, rescheduling and a bounded search; only when all of these fail, and a "failure certificate" proves it, is the LLM asked. Every proposal faces **10 checks**, including "the schedule still meets the departure deadlines" and "the rest of the plan still works". The LLM is now connected (Groq, open-weight models).
+5. **Extensions of the final phase (v3.1, v3.2, v4):** a paired comparison against simple alternatives (doing nothing, replanning everything) with statistics; the learning policy tested on disruption types it never saw in training; and a second domain (a warehouse) run on the same core without changing it.
 
 **What the numbers say so far.**
 
@@ -27,6 +28,9 @@
   - Recipes learned from earlier repairs solved the test mornings as well as the perfect oracle, with no LLM at all.
   - A small policy trained by reinforcement learning on the validator's verdicts proposed an accepted fix at the first try in 43 of 48 test problems, and, used in place of the LLM, completed 43 of 50 test mornings, as many as the perfect oracle.
   - The complete system (learned recipes, then search, then the LLM with retrieval) completed 43 of 50 test mornings and needed the LLM for only 2 of 50 problems.
+- **Fair comparison (§7b).** <!-- M8 PLAIN -->
+- **Unseen disruption types (§7b).** The learning policy, trained without one kind of disruption, still fixed 33 of 48 problems of that kind (45 when it had seen it), about as many as plain search; it fixed none of the problems that need a procedure no other disruption uses. That is where the LLM's general knowledge is still needed.
+- **A second domain (§7b).** In a warehouse with four new kinds of disruption, the same repair loop, unchanged, completed all 120 disrupted runs; replanning everything completed 30 (only where an encoded alternative existed), and without the validator, every run of one family shipped orders without labels, which its rules forbid.
 
 ## 2. Project timeline and versions
 
@@ -35,7 +39,10 @@
 | v0 prototype | Aug 2026 | Small chemistry domain | – | – | HTN mechanics reproduced |
 | v1 mid-term | Sep 2026 | Synthetic COVID-19 lab: 10 fixed samples, 10 abstract tests, 7 deterministic scenarios | 7 checks | Llama 3.3 70B (Groq) chooses an encoded alternative | Loop works end to end |
 | v2 end-term | Nov 2026 | RT-PCR laboratory v1: 24 generated specimens, 21 compound tasks, 39 methods, 58 actions | 8 checks (preservation of completed work added) | Llama 3.3 70B fills method gaps only | 19 families verified on 20 instances each: 17 completed, L8 and L18 stopped safely as designed |
-| **v3 final phase** | Nov–Dec 2026 (this repository) | Hub apron, morning bank (Domain C v0); warehouse stub (Domain B) | **10 checks** (deadlines and whole-plan feasibility in the loop) | Certified last resort; gpt-oss-120b via Groq | M0–M4 milestones; T1–T10 gate; first live LLM run |
+| **v3 final phase** | Nov–Dec 2026 (this repository) | Hub apron, morning bank (Domain C v0); warehouse stub (Domain B) | **10 checks** (deadlines and whole-plan feasibility in the loop) | Certified last resort; gpt-oss-120b via Groq | M0–M4 milestones; T1–T10 gate; first live LLM run; retrieval, learned methods, RL-1 |
+| v3.1 | Dec 2026 | The same, seeds 20-39 | 10 checks | Off (the comparison is CPU-only; search at the LLM's budget stands in) | Paired campaign: baselines, no-validation ablation, plan churn, statistics |
+| v3.2 | Dec 2026 | Held-out families | 10 checks | RL-1 policy | Leave-one-family-out training of the learning policy |
+| v4 | Dec 2026 | Warehouse families W1-W4 (Domain B) | 10 checks, unchanged core | – | Second domain: 120/120 disrupted runs completed |
 
 The laboratory (v1, v2) code predates this repository and is not part of it; the plan rebuilds the laboratory on the new core as milestone ML (after M7). Milestone commits of the final phase are listed in the Versions section.
 
@@ -102,6 +109,9 @@ Main design choices (all in `PLAN.md` §4, decisions A1–A28, with the alternat
 | M3 | CP-SAT scheduler, STNU dynamic-controllability check, SimPy simulator with hidden truth, timing-deviation path | 209 | `8188ec2` |
 | M3.1 | Durations calibrated from Airbus A320, Boeing 737-8 and 787-8 airport planning documents and EUROCONTROL turnaround data | 215 | `b94b232` |
 | M4 | Validator (10 checks), monitor, ladder, search, proposers, certificate, controller; families T1–T10 with traps; LLM client and proposer (Groq) | 257 | `49bffda` and `M4` |
+| M6, M9, RAG-3 | Retrieval (RAG-1/2/3), case memory, compiler to learned methods, RL-1 policy (SFT, DPO, GRPO) | 269 | `2a14267` |
+| M8 (v3.1) | Baselines, no-validation ablation, plan churn, statistics, campaign runner | 276 | `e3b1547`, `15fab44` |
+| v3.2, v4 | Leave-one-family-out RL-1; warehouse repair families W1–W4 | 282 | `94a7052` |
 
 Domain C as designed in the end-term report versus v0 as built (the end-term report's risk plan: "ten stands and four aircraft types first, then scaling"):
 
@@ -120,17 +130,17 @@ Domain C as designed in the end-term report versus v0 as built (the end-term rep
 
 | Family | Episodes | Completed | of which with C10-failed flights | Stopped safely | No target | Error | Repairs by rung | Proposer calls | Traps hit / bound |
 |---|---|---|---|---|---|---|---|---|---|
-| T1 | 20 | 12 | 0 | 6 | 2 | 0 | search 21, new_branch 20, none 3, safe_stop 2 | 6 | 24 / 24 |
-| T2 | 20 | 11 | 0 | 7 | 2 | 0 | new_branch 37, search 4, none 3, safe_stop 3 | 6 | 0 / 0 |
+| T1 | 20 | 12 | 0 | 7 | 1 | 0 | search 21, new_branch 20, none 3, safe_stop 2 | 6 | 24 / 24 |
+| T2 | 20 | 11 | 0 | 8 | 1 | 0 | new_branch 37, search 4, none 3, safe_stop 3 | 6 | 0 / 0 |
 | T3 | 20 | 13 | 0 | 7 | 0 | 0 | new_branch 20, search 17, safe_stop 4, none 2 | 16 | 38 / 38 |
 | T4 | 20 | 13 | 1 | 7 | 0 | 0 | new_branch 20, search 16, safe_stop 3, none 3, proposer 3 | 23 | 22 / 22 |
 | T5 | 20 | 14 | 0 | 6 | 0 | 0 | new_branch 20, proposer 18, safe_stop 4, none 1 | 23 | 19 / 19 |
-| T6 | 20 | 12 | 1 | 7 | 1 | 0 | proposer 18, safe_stop 5, new_branch 2, none 2 | 24 | 19 / 20 |
-| T7 | 20 | 12 | 0 | 7 | 1 | 0 | new_branch 18, search 17, safe_stop 6, proposer 1 | 1 | 0 / 18 |
+| T6 | 20 | 12 | 1 | 8 | 0 | 0 | proposer 18, safe_stop 5, new_branch 2, none 2 | 24 | 19 / 20 |
+| T7 | 20 | 12 | 0 | 8 | 0 | 0 | new_branch 18, search 17, safe_stop 6, proposer 1 | 1 | 0 / 18 |
 | T8 | 20 | 13 | 1 | 7 | 0 | 0 | new_branch 20, safe_stop 6 | 0 | 0 / 0 |
-| T9 | 20 | 11 | 0 | 7 | 2 | 0 | search 34, new_branch 20, none 4, safe_stop 2 | 11 | 13 / 13 |
+| T9 | 20 | 11 | 0 | 8 | 1 | 0 | search 34, new_branch 20, none 4, safe_stop 2 | 11 | 13 / 13 |
 | T10 | 20 | 14 | 0 | 6 | 0 | 0 | new_branch 20, search 18, safe_stop 5 | 0 | 18 / 18 |
-| **All** | 200 | **125** | 3 | 67 | 8 | 0 | | | 153 / 172 |
+| **All** | 200 | **125** | 3 | 72 | 3 | 0 | | | 153 / 172 |
 
 Why the other episodes ended:
 
@@ -141,17 +151,22 @@ Why the other episodes ended:
 | repair limit reached | 9 |
 | no admissible repair at fuel (target) | 3 |
 | no admissible repair at load_bags (target) | 3 |
+| no admissible repair at pax_access (another aircraft) | 2 |
+| no admissible repair at crew_check (another aircraft) | 2 |
+| plan could not be scheduled (unit bookkeeping) | 1 |
 | no admissible repair at transit (target) | 1 |
 | no admissible repair at dispatch_check (target) | 1 |
 | no admissible repair at departure (target) | 1 |
 
 Episode wall time: median 79 s, max 3152 s.
 
+*Corrected 9 Dec 2026.* Five episodes first filed as "no target" (T1/5, T2/5, T6/9, T7/9, T9/5) had crashed in the scheduler on a repaired plan whose edges contradicted step order. Steps are now ordered topologically and a cycle stops the episode safely; rerun, all five stop safely (four with no admissible repair at another aircraft, one unschedulable plan). The table above is the corrected one (`runs/m4_gate_corrected.jsonl`): 125 completed, **72** stopped safely, **3** with no target (PLAN A46).
+
 **How to read it.**
 
-- **The gate is not fully met.** 125 of 200 episodes completed; the other 67 **stopped safely** with a reason, and none crashed. No episode finished by accepting an unsafe repair.
+- **The gate is not fully met.** 125 of 200 episodes completed; 72 **stopped safely** with a reason and 3 had no target aircraft (after the correction above; five were first misfiled crashes). No episode finished by accepting an unsafe repair.
 - **Three instances fail with no disruption at all.** Seeds 12, 15 and 17 stop in every family and also stop in the undisturbed bank: their generated timetable cannot be flown in v0 (a remote-stand pushback outside its timing window, a stand conflict). Those 30 stops belong to the bank generator, not to repair. Without them and the 8 instances with no matching target aircraft, **125 of 162 episodes complete (77%)**.
-- **The remaining 37 stops** are of two kinds:
+- **The remaining 42 stops** (37 before the correction) are mostly of two kinds:
   - 21: a timing rule is still broken after rescheduling, because the disruption's delay pushes some departure out of its window.
   - 16: no admissible repair. Most of these are at a *later* aircraft that needs a vehicle the disrupted one is still holding (a limit of replanning one aircraft at a time).
 - **Where repairs came from.** 167 gaps were repaired: **127 by bounded search** and 40 by the proposer. The proposer was needed only in the families designed for it: T5 (open defect: maintenance, deferral, release) and T6 (swap to the serviceable spare tail). It was also needed 3 times in T4 and once in T7. The planner's own alternative recipes handled T2 (APU instead of ground power) and T8 (work waits for the storm alert to clear) with no repair at all.
@@ -225,28 +240,62 @@ Everything learned comes from the training mornings (seeds 5-19); everything is 
 
   Copying alone was already strong. The preference step made things worse (accepted and rejected fixes often start the same way, so it learned to avoid the shared first steps too). Learning from the validator's verdicts undid most of that damage. Used in place of the LLM on the test mornings, the best policy completed 43 of 50, the same as the perfect oracle, with no LLM call. Its limit: it only knows kinds of problems it has seen in training.
 
+## 7b. Results: fair comparison, unseen disruption types, a second domain
+
+**Fair comparison (v3.1).** <!-- M8 SECTION -->
+
+**Unseen disruption types (v3.2).** The small learning policy was trained eight times, each time without one of the eight disruption types, and tested on the type it had not seen.
+
+| | Fixed at the first try | Fixed within 8 tries (of 48) |
+|---|---|---|
+| Policy that saw this type in training | 43 | 45 |
+| Policy that never saw it | 22 | 33 |
+| Plain search, no learning | – | 36 |
+| Untrained policy | 9 | 11 |
+
+- The policy has learned something general (it does far better than an untrained one), but on an unseen type it is no better than plain search.
+- It fails completely where the fix needs actions no other type uses: deferring an aircraft defect under the minimum equipment list (T5) and swapping to a spare aircraft (T6). Search fails there too. These are the problems the LLM is kept for.
+
+**A second domain (v4).** The warehouse that served as the core's test domain was given workers, a returns bin, shipping labels and four kinds of disruption: an item found on the wrong shelf (W1), a damaged shipping label (W2), the whole robot fleet faulting (W3) and a packing station going down (W4). Each ran on 30 seeds.
+
+| Family | Do nothing | Replan everything | Repair loop | Repair loop, no validator |
+|---|---|---|---|---|
+| W1 item on the wrong shelf | 0 | 0 | 30 | 30 |
+| W2 damaged label | 0 | 0 | 30 | 0 (all 30 shipped unlabelled) |
+| W3 robot fleet fault | 0 | 0 | 30 | 30 |
+| W4 station down | 0 | 30 | 30 | 30 |
+
+- The repair loop completed every disrupted run **without any change to the core**; bounded search made all 175 repairs, and the LLM was never needed.
+- Replanning everything works only where the recipes already cover the problem (W4, a second station).
+- Without the validator, the quickest fix for a damaged label is to ship without one, which the warehouse's rules forbid; it did so every time. With the validator, the loop reprinted the label.
+
 ## 8. Limitations
 
-- The apron v0 is a reduced first layer of the designed Domain C; about 100 numbers are still placeholders (listed by the loader), and families T11–T44 are not built yet.
-- The reference proposer is an oracle that proves a family solvable; it is not a method under test. The live LLM run is small (5 seeds per family), and because of the key's daily token limit it used two models (120B on T1–T5, 20B on T6–T10), so the two halves are not a same-model comparison.
-- The M4 gate is not fully met (§6). Three generated banks (seeds 12, 15, 17) cannot be flown even undisturbed, so the bank generator needs a feasibility filter or retuned timing. Of the other stops, most are timing windows that rescheduling cannot restore; the rest come from replanning one aircraft at a time while a later aircraft holds a vehicle the earlier one needs.
-- One trap (T7, home standby crew) is not a trap under v0 timing; when an inbound delay becomes known is not in the spec and is left as a TODO.
-- The validator's guarantees are relative to the encoded model; all domains are simulations built by the authors.
-- The laboratory of the end-term report is not yet rebuilt on the new core (milestone ML).
+**Of the system.**
+
+- The airport is a reduced first layer (10 stands, 4 aircraft types, rules C1–C10, families T1–T10), with about 100 numbers still placeholders; the full design (20 stands, C11–C25, T11–T44) is not built.
+- All domains are simulations written by the authors; the validator's guarantees hold only relative to the encoded rules.
+- Repairs are local to one aircraft; a disruption that needs two aircraft replanned together (one holds a vehicle the other needs) stops safely instead.
+- The learning policy (RL-1) is a small CPU model over action features, not a fine-tuned language model (no GPU was available).
+- The laboratory of the end-term report is not rebuilt on the new core.
+
+**Of the evidence.**
+
+- The live LLM runs are small (5 mornings per family) because of the key's daily token limit, and used two models.
+- The paired campaign (v3.1) is CPU-only: the LLM's role is played by the learned policy and by search at the LLM's time budget.
+- The warehouse (v4) shows the core transfers, but not that memory learned on the airport helps the warehouse (H8).
+- Three of the twenty generated mornings cannot be flown even undisturbed; the generator needs a feasibility filter.
 
 ## 9. What comes next
 
-| Milestone | Content |
+| Version | Content |
 |---|---|
-| M4 follow-up | Feasibility filter in the bank generator; joint replanning of two aircraft that share a vehicle; a later-known delay for T7 once the timing is specified |
-| RAG / RL follow-up | Numeric conditions in the retrieval text; RL-1 as LLM fine-tuning on a GPU; RL-2 shielded dispatch |
-| M5 (rest) | Prompt variants, structured-output ablation (constrained decoding on and off), local vLLM/Ollama endpoint, recorded-response tests |
-| M6 | Retrieval (relevance closure and reranking, memory of past repairs) and the compiler that turns admitted repairs into learned methods |
-| M7 | Full-size airport, rules C11–C25, families T11–T19, operational messages, staff, costs |
-| ML | Laboratory (Domain A) rebuilt on the same core, families L0–L18 |
-| M8 | Experiment runner and statistics (Wilson intervals, McNemar, Wilcoxon, Holm) |
-| M9 | RL-1 data and training (SFT, DPO, GRPO) |
-| M10, M11 | Stretch: procedure grounding (check 9), RL-2 shielded dispatch, historical replay |
+| v4.1 | The laboratory rebuilt on the core (families L0–L18), the third domain H8 needs |
+| v5 | The full airport: 20 stands, rules C11–C25, families T11–T44, staff, operational messages, joint repair of two aircraft |
+| v5.1 | RL-1 as LLM fine-tuning (LoRA, GRPO) on a GPU |
+| v5.2 | A paired LLM campaign (local server, 20+ seeds per family), H5 with the LLM itself |
+| v5.3 | RL-2: shielded learned dispatch |
+| v6 | A real-world layer: historical turnaround data, procedure documents, operator review |
 
 ## 10. How to run
 
@@ -256,5 +305,8 @@ uv run pytest                                   # full suite
 uv run python scripts/apron_families.py --seeds 20 --workers 6          # reference gate
 export GROQ_API_KEY=...                         # never commit it; or put it in a .env file
 uv run python scripts/apron_families.py --proposer llm --seeds 5        # live LLM run
+uv run python scripts/m8.py run --workers 9 && uv run python scripts/m8_analyse.py   # paired campaign
+uv run python scripts/rl.py lofo                # unseen families
+uv run python scripts/warehouse_v4.py           # second domain
 python scripts/build_report.py                  # this PDF
 ```

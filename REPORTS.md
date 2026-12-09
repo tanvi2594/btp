@@ -312,17 +312,17 @@ Command: `uv run python scripts/apron_families.py --seeds 20 --workers 7` (raw r
 
 | Family | Episodes | Completed | of which with C10-failed flights | Stopped safely | No target | Error | Repairs by rung | Proposer calls | Traps hit / bound |
 |---|---|---|---|---|---|---|---|---|---|
-| T1 | 20 | 12 | 0 | 6 | 2 | 0 | search 21, new_branch 20, none 3, safe_stop 2 | 6 | 24 / 24 |
-| T2 | 20 | 11 | 0 | 7 | 2 | 0 | new_branch 37, search 4, none 3, safe_stop 3 | 6 | 0 / 0 |
+| T1 | 20 | 12 | 0 | 7 | 1 | 0 | search 21, new_branch 20, none 3, safe_stop 2 | 6 | 24 / 24 |
+| T2 | 20 | 11 | 0 | 8 | 1 | 0 | new_branch 37, search 4, none 3, safe_stop 3 | 6 | 0 / 0 |
 | T3 | 20 | 13 | 0 | 7 | 0 | 0 | new_branch 20, search 17, safe_stop 4, none 2 | 16 | 38 / 38 |
 | T4 | 20 | 13 | 1 | 7 | 0 | 0 | new_branch 20, search 16, safe_stop 3, none 3, proposer 3 | 23 | 22 / 22 |
 | T5 | 20 | 14 | 0 | 6 | 0 | 0 | new_branch 20, proposer 18, safe_stop 4, none 1 | 23 | 19 / 19 |
-| T6 | 20 | 12 | 1 | 7 | 1 | 0 | proposer 18, safe_stop 5, new_branch 2, none 2 | 24 | 19 / 20 |
-| T7 | 20 | 12 | 0 | 7 | 1 | 0 | new_branch 18, search 17, safe_stop 6, proposer 1 | 1 | 0 / 18 |
+| T6 | 20 | 12 | 1 | 8 | 0 | 0 | proposer 18, safe_stop 5, new_branch 2, none 2 | 24 | 19 / 20 |
+| T7 | 20 | 12 | 0 | 8 | 0 | 0 | new_branch 18, search 17, safe_stop 6, proposer 1 | 1 | 0 / 18 |
 | T8 | 20 | 13 | 1 | 7 | 0 | 0 | new_branch 20, safe_stop 6 | 0 | 0 / 0 |
-| T9 | 20 | 11 | 0 | 7 | 2 | 0 | search 34, new_branch 20, none 4, safe_stop 2 | 11 | 13 / 13 |
+| T9 | 20 | 11 | 0 | 8 | 1 | 0 | search 34, new_branch 20, none 4, safe_stop 2 | 11 | 13 / 13 |
 | T10 | 20 | 14 | 0 | 6 | 0 | 0 | new_branch 20, search 18, safe_stop 5 | 0 | 18 / 18 |
-| **All** | 200 | **125** | 3 | 67 | 8 | 0 | | | 153 / 172 |
+| **All** | 200 | **125** | 3 | 72 | 3 | 0 | | | 153 / 172 |
 
 Why the other episodes ended:
 
@@ -333,16 +333,21 @@ Why the other episodes ended:
 | repair limit reached | 9 |
 | no admissible repair at fuel (target) | 3 |
 | no admissible repair at load_bags (target) | 3 |
+| no admissible repair at pax_access (another aircraft) | 2 |
+| no admissible repair at crew_check (another aircraft) | 2 |
+| plan could not be scheduled (unit bookkeeping) | 1 |
 | no admissible repair at transit (target) | 1 |
 | no admissible repair at dispatch_check (target) | 1 |
 | no admissible repair at departure (target) | 1 |
 
 Episode wall time: median 79 s, max 3152 s.
 
-**The gate as written ("the reference proposer completes T1 to T10 on 20 instances each") is not met.** 125 of 200 episodes complete, 67 stop safely, 8 have no aircraft matching the family's target, and none crash.
+*Corrected 9 Dec 2026.* Five episodes first filed as "no target" (T1/5, T2/5, T6/9, T7/9, T9/5) had crashed in the scheduler on a repaired plan whose edges contradicted step order. Steps are now ordered topologically and a cycle stops the episode safely; rerun, all five stop safely (four with no admissible repair at another aircraft, one unschedulable plan). The table above is the corrected one (`runs/m4_gate_corrected.jsonl`): 125 completed, **72** stopped safely, **3** with no target (PLAN A46).
 
-- **30 of the 67 stops are not caused by the disruption.** Seeds 12, 15 and 17 stop in all ten families, and they also stop with no disruption at all (undisturbed bank, checked separately): seeds 12 and 17 at a remote-stand pushback that stays outside its timing rule after rescheduling, seed 15 on a C7 stand conflict that hits the repair limit. They are failures of the v0 bank generator's timing, not of repair. Without these three seeds and the 8 no-target cases, 125 of 162 episodes complete (77%).
-- **The other 37 stops**:
+**The gate as written ("the reference proposer completes T1 to T10 on 20 instances each") is not met.** 125 of 200 episodes complete, 72 stop safely, 3 have no aircraft matching the family's target, and (after the correction above) none crash.
+
+- **30 of the 72 stops are not caused by the disruption.** Seeds 12, 15 and 17 stop in all ten families, and they also stop with no disruption at all (undisturbed bank, checked separately): seeds 12 and 17 at a remote-stand pushback that stays outside its timing rule after rescheduling, seed 15 on a C7 stand conflict that hits the repair limit. They are failures of the v0 bank generator's timing, not of repair. Without these three seeds and the 8 no-target cases, 125 of 162 episodes complete (77%).
+- **The other 42 stops** (37 in the first count; the five corrected episodes add four stops at another aircraft and one unschedulable plan):
 
   | Reason | Episodes |
   |---|---|
@@ -400,3 +405,43 @@ Tests: **257 pass** (192 unit and property, 65 integration; `ruff` and `mypy` cl
 - **Complete system** (learned methods + search + qwen3.8-27b with RAG-1/2/3): **43 of 50**, the LLM reached at only 2 of 50 gaps (13 calls, 36,321 tokens), both on instances the oracle cannot complete either.
 - **Tests**: 269 unit and integration tests pass; ruff and mypy clean.
 
+
+## v3.1, v3.2 and v4: the paired campaign, unseen families and a second domain (9 Dec 2026)
+
+### What changed
+
+- **Baselines in the controller.** `mode: static` (no recovery: the first disruption that breaks the plan stops the episode) and `mode: replan` (full replanning: the whole remaining bank is replanned from the predicted state with the encoded library, every unstarted step replaced). Attached units that can be released now are released first; turnarounds already under way are added to the bank network explicitly (the first version dropped them silently, see below); a replan that returns the same plan counts as a failure. PLAN A38.
+- **No-validation ablation** (`--naive`): the proposer's output passes only a format gate (checks 1-3 and argument types) and a lookahead on physical preconditions; the full validator runs as a shadow verdict; the simulator still refuses a rule-breaking step at dispatch (recorded as a repair-step failure). PLAN A39.
+- **Metrics.** Plan churn of each repair (actions removed plus added among unstarted steps, and the remaining plan's size), and per episode the outbound aircraft that actually pushed back. PLAN A40.
+- **Statistics** (`nshtn/analysis/stats.py`): Wilson intervals, exact McNemar with the paired risk difference, Holm, Wilcoxon signed-rank (exact up to 30 non-zero pairs) with the rank-biserial effect size; unit-tested. PLAN A43.
+- **Campaign runner** (`scripts/m8.py`): nine arms on seeds 20-39, seed-major so a stopped run keeps complete pairs, resumable; arms that differ from v3 symbolic only at the last rung run only where v3 symbolic reaches it, and copy its outcome elsewhere (five copies per arm rerun as a check). Analysis in `scripts/m8_analyse.py`. PLAN A41-A42.
+- **v3.2** (`scripts/rl.py lofo`): RL-1 trained eight times by SFT, each time without one family's gaps, and tested on that family's held-out gaps beside the all-family policy. PLAN A45.
+- **v4** (`domains/warehouse/repair.py`, `scripts/warehouse_v4.py`): workers, a returns bin, shipping labels, a resume method, five repair-only actions (one a forbidden shortcut, rule W7), families W1-W4 and five arms; W0 and its trace hashes are unchanged. PLAN A44.
+- **Gate correction** (PLAN A46): see the M4 section above.
+
+### v4 results (30 seeds per family, 20-49)
+
+| Family | static | full replanning | v3 | v3 + reference | no validation |
+|---|---|---|---|---|---|
+| W1 mis-shelved item | 0 | 0 | 30 | 30 | 30 |
+| W2 damaged label | 0 | 0 | 30 | 30 | 0 (30 unsafe: shipped unlabelled) |
+| W3 robot fleet fault | 0 | 0 | 30 | 30 | 30 |
+| W4 station fault | 0 | 30 | 30 | 30 | 30 |
+
+- v3 completed 120 of 120 (Wilson 97-100%) with the core unchanged: 175 method gaps repaired by bounded search, W4 by the encoded alternative, no proposer call. Full replanning 30 of 120 (McNemar p = 1.6e-27); no validation 90 of 120 (p = 1.9e-09).
+- The unvalidated W2 repair broke W7 in all 30 episodes (shadow verdict: check 5); validated search never proposed it.
+- Fault injector: 2,766 corrupted proposals built from admitted repairs, none admitted, each rejected at the check it targets.
+
+### v3.2 results (leave one family out; test seeds 0-4, 48 gaps)
+
+| Policy | First proposal admitted | Within 8 proposals |
+|---|---|---|
+| RL-1 SFT, all families (family seen) | 43 | 45 |
+| RL-1 SFT without the tested family (unseen) | 22 | 33 |
+| Bounded search | - | 36 |
+| Untrained policy | 9 | 11 |
+
+- Seen vs unseen: +25 points (95% CI 11.5-38.5), exact McNemar p = 0.0018; unseen vs untrained p = 4.8e-07; unseen vs search p = 0.25.
+- The loss is in T5 (MEL procedure) and T6 (tail swap): 10 of 10 when seen, 0 of 10 when left out (search: 0). Families whose repairs reuse other families' actions (T1, T4, T7, T9) lose nothing.
+
+<!-- M8 RESULTS -->

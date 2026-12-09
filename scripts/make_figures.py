@@ -832,22 +832,27 @@ def fig_lofo() -> None:
         return
     fams = list(lofo)
     series = [
-        ("sft", "SFT, all families (seen)"),
-        ("sft_lofo", "SFT without the family (unseen)"),
-        ("uniform", "untrained"),
+        ("sft", "RL-1 (SFT), all families: seen"),
+        ("sft_lofo", "RL-1 (SFT) without the family: unseen"),
+        ("search", "bounded search (no learning)"),
+        ("uniform", "untrained policy"),
     ]
-    fig, ax = plt.subplots(figsize=(6.8, 0.5 * len(fams) + 1.0))
-    h = 0.26
+    fig, ax = plt.subplots(figsize=(6.8, 0.62 * len(fams) + 1.0))
+    h = 0.2
     for j, (key, label) in enumerate(series):
-        ys = [i + (j - 1) * h for i in range(len(fams))]
-        vals = [100 * lofo[f][key]["any"] / max(1, lofo[f]["gaps"]) for f in fams]
+        ys = [i + (j - 1.5) * h for i in range(len(fams))]
+        hits = [lofo[f]["search_any"] if key == "search" else lofo[f][key]["any"] for f in fams]
+        vals = [100 * k / max(1, lofo[f]["gaps"]) for k, f in zip(hits, fams, strict=True)]
         ax.barh(ys, vals, height=h * 0.92, color=SERIES[j], edgecolor="white", label=label)
+        for y, v in zip(ys, vals, strict=True):
+            if v == 0:  # an empty bar is otherwise invisible
+                ax.text(1, y, "0", va="center", fontsize=6.5, color=MUTED)
     ax.set_yticks(range(len(fams)), [f"{f} ({lofo[f]['gaps']} gaps)" for f in fams])
     ax.invert_yaxis()
     ax.set_xlim(0, 105)
-    ax.set_xlabel("% of the family's held-out gaps repaired within 8 proposals")
+    ax.set_xlabel("% of the family's held-out gaps repaired (within 8 validated proposals)")
     style(ax, "x")
-    ax.legend(loc="lower center", bbox_to_anchor=(0.5, 1.0), ncol=3, fontsize=7)
+    ax.legend(loc="lower center", bbox_to_anchor=(0.5, 1.0), ncol=2, fontsize=7)
     save(fig, "lofo")
 
 
@@ -869,6 +874,11 @@ def fig_v4() -> None:
         ys = [i + (j - 2) * h for i in range(len(fams))]
         vals = [100 * v4[f].get(key, 0) / max(1, v4[f]["n"]) for f in fams]
         ax.barh(ys, vals, height=h * 0.92, color=SERIES[j], edgecolor="white", label=label)
+        for f, y, v in zip(fams, ys, vals, strict=True):
+            if v == 0:  # an empty bar is otherwise invisible
+                unsafe = v4[f].get("naive_unsafe", 0) if key == "naive" else 0
+                text = f"0 ({unsafe} unsafe: rule broken)" if unsafe else "0"
+                ax.text(1, y, text, va="center", fontsize=6.5, color=INK2 if unsafe else MUTED)
     ax.set_yticks(range(len(fams)), [f"{f} (n={v4[f]['n']})" for f in fams])
     ax.invert_yaxis()
     ax.set_xlim(0, 105)

@@ -22,7 +22,7 @@ The final phase adds two requirements that a real operation imposes. The repaire
 
 ## Evolution of the Project
 
-The project has gone through four versions ({fig:timeline}, {tab:versions}). The first two were built and reported before this phase; the third is the subject of the end-term report (November 2026), which is appended as the last appendix of this report. Section 3.3 summarises the earlier versions and Section 4.2 their results.
+The project has gone through four versions, and the final one through three increments ({fig:timeline}, {tab:versions}). The first two were built and reported before this phase; the third is the subject of the end-term report (November 2026), which is appended as the last appendix of this report. Section 3.3 summarises the earlier versions and Section 4.2 their results. Versions 3.1, 3.2 and 4 close the gaps that the first draft of this report left open: a paired statistical campaign against the conventional alternatives, a test on families the learned policy has never seen, and a second domain.
 
 !fig timeline | Project phases and final-phase milestones. Final-phase dates are those of the milestone commits; the planned items are the remaining milestones of the plan.
 
@@ -32,7 +32,10 @@ The project has gone through four versions ({fig:timeline}, {tab:versions}). The
 | v0 prototype | Aug 2026 | Small chemistry domain | none | none | HTN mechanics reproduced |
 | v1 mid-term | Sep 2026 | Synthetic COVID-19 laboratory: 10 fixed samples, 10 abstract tests, 7 deterministic scenarios | 7 checks | Llama 3.3 70B (Groq) chooses an encoded alternative | Plan-execute-repair-validate loop works end to end |
 | v2 end-term | Oct-Nov 2026 | RT-PCR laboratory: 24 generated specimens, 21 compound tasks, 39 methods, 58 actions | 8 checks (completed work protected) | Fills method gaps only | 19 families verified on 20 instances each: 17 completed, 2 stopped safely as designed |
-| **v3 final phase** | Nov-Dec 2026 | Hub apron, morning departure bank (Domain C v0); warehouse stub | **10 checks** (deadlines, procedures, rest of the plan) | Certified last resort, with retrieval; an RL-trained policy as an alternative last rung | This report |
+| **v3 final phase** | Nov-Dec 2026 | Hub apron, morning departure bank (Domain C v0); warehouse stub | **10 checks** (deadlines, procedures, rest of the plan) | Certified last resort, with retrieval; an RL-trained policy as an alternative last rung | Chapter 4, Sections 4.3-4.9 |
+| **v3.1 evaluation** | Dec 2026 | Same, on 20 fresh seeds | unchanged; a format-only gate as an ablation | Static, full-replanning and no-validation baselines; search at the LLM's budget | Section 4.10 |
+| **v3.2 generalisation** | Dec 2026 | Same | unchanged | RL-1 trained without the family it is tested on | Section 4.11 |
+| **v4 second domain** | Dec 2026 | Warehouse (Domain B) with four repair families | unchanged core (checks 1-8, 10) | None needed; the core is tested on a second domain | Section 4.12 |
 
 ## Research Question and Hypotheses
 
@@ -40,7 +43,7 @@ The study as a whole addresses one question, unchanged since the end-term report
 
 *Does validated, LLM-guided local repair recover from unanticipated failures more often than conventional replanning and predefined symbolic fallbacks, while keeping every executed action valid and changing as little of the plan as possible?*
 
-It is divided into the nine hypotheses of {tab:hypotheses}, five core ones and four added with pipeline v3. The final phase was planned to test them in stages; Section 4.11 states, hypothesis by hypothesis, what the evidence of this report supports and what is still open.
+It is divided into the nine hypotheses of {tab:hypotheses}, five core ones and four added with pipeline v3. The final phase was planned to test them in stages; Section 4.14 states, hypothesis by hypothesis, what the evidence of this report supports and what is still open.
 
 !table hypotheses | Hypotheses of the full study and the contrast that tests each (from the end-term report).
 | ID | Hypothesis | Main contrast |
@@ -64,10 +67,13 @@ It is divided into the nine hypotheses of {tab:hypotheses}, five core ones and f
 5. Connect a real LLM behind the certificate gate and measure how often it is needed and what it proposes.
 6. Build retrieval (RAG-1 action reranking, RAG-2 memory of past repairs, RAG-3 procedure corpus with check 9) and the compiler of learned methods.
 7. Build RL-1: a repair policy trained from validator verdicts, and compare it with search and the LLM on held-out instances.
+8. Run a paired campaign on fresh seeds against static execution, full replanning and an unvalidated ablation, measure plan stability, and test the differences statistically (v3.1).
+9. Test RL-1 on families it was not trained on (v3.2).
+10. Run the unchanged repair core on a second domain (v4), and state the limitations and the remaining work as a roadmap.
 
 ## Structure of the Report
 
-Chapter 2 reviews the literature, extended with retrieval and with learning from verifier feedback. Chapter 3 describes the methodology: the work plan, the architecture, the earlier versions, the apron domain, scheduling and simulation, the repair loop, the validator, the families, the LLM interface, retrieval, the compiler, RL-1 and the experimental protocol. Chapter 4 reports the results, from the earlier versions to the reinforcement-learning experiments, and assesses the hypotheses. Chapter 5 concludes. The appendices list the design decisions, the versions and the commands that reproduce every number, the declaration, and the end-term report.
+Chapter 2 reviews the literature, extended with retrieval and with learning from verifier feedback. Chapter 3 describes the methodology: the work plan, the architecture, the earlier versions, the apron domain, scheduling and simulation, the repair loop, the validator, the families, the LLM interface, retrieval, the compiler, RL-1, the baselines and statistics of v3.1, the unseen-family test of v3.2, the second domain of v4, and the experimental protocol. Chapter 4 reports the results, from the earlier versions to the reinforcement-learning experiments, then the paired campaign, the unseen families and the second domain, and assesses the hypotheses. Chapter 5 concludes, states the limitations and sets out the remaining work as a roadmap of next versions. The appendices list the design decisions, the versions and the commands that reproduce every number, the declaration, and the end-term report.
 
 # Literature Review
 
@@ -85,7 +91,7 @@ PlanBench [@valmeekam2023planbench] and the critical investigation of Valmeekam 
 
 ## LLMs Combined with Symbolic Planners and Verifiers
 
-Three pipelines are closest to this project. **LLM-Modulo** [@kambhampati2024modulo] surrounds an LLM with a bank of critics and iterates until they agree, but leaves the role of hierarchy and the protection of executed work open. **ChatHTN** [@munozavila2025chathtn] interleaves an HTN planner with an LLM that decomposes tasks the planner cannot, at planning time, and verifies the decomposition only against the task's effects. **HVR** [@petruzzellis2025hvr] combines hierarchical planning with knowledge-graph retrieval and symbolic verification. Palmieri et al. [@palmieri2026] combine LLMs with constraint programming for multi-agent scheduling. None of them repairs a plan during execution at a method gap with completed work protected, an explicit admission boundary and a measured share of LLM use; Section 4.12 returns to this comparison with the results in hand.
+Three pipelines are closest to this project. **LLM-Modulo** [@kambhampati2024modulo] surrounds an LLM with a bank of critics and iterates until they agree, but leaves the role of hierarchy and the protection of executed work open. **ChatHTN** [@munozavila2025chathtn] interleaves an HTN planner with an LLM that decomposes tasks the planner cannot, at planning time, and verifies the decomposition only against the task's effects. **HVR** [@petruzzellis2025hvr] combines hierarchical planning with knowledge-graph retrieval and symbolic verification. Palmieri et al. [@palmieri2026] combine LLMs with constraint programming for multi-agent scheduling. None of them repairs a plan during execution at a method gap with completed work protected, an explicit admission boundary and a measured share of LLM use; Section 4.15 returns to this comparison with the results in hand.
 
 ## Retrieval and the Reuse of Past Repairs
 
@@ -122,8 +128,11 @@ The final phase followed the milestone plan written at its start (`PLAN.md`), re
 | M6 | RAG-1 rerank, RAG-2 memory, compiler of learned methods | done | 269 |
 | M9 | RL-1: data, reward, SFT, DPO, GRPO, policy as last rung | done on a CPU policy; LLM fine-tuning needs a GPU | 269 |
 | M10 (part) | RAG-3 procedure corpus and check 9 | done (synthetic corpus) | 269 |
-| M7, ML, M8 | Full apron (C11-C25, T11-T19), laboratory rebuilt on the new core, statistics runner | planned | - |
-| M10, M11 (rest) | RL-2 shielded dispatch, historical replay | planned | - |
+| M8 (v3.1) | Baselines (static, full replanning), no-validation ablation, plan churn, statistics, paired campaign runner | done | 276 |
+| v3.2 | RL-1 trained without the tested family (unseen families) | done | 276 |
+| v4 | Warehouse repair families W1-W4 on the unchanged core | done | 282 |
+| M7, ML | Full apron (C11-C25, T11-T19), laboratory rebuilt on the new core | planned (Section 5.3) | - |
+| M10, M11 (rest) | RL-2 shielded dispatch, historical replay | planned (Section 5.3) | - |
 
 ## System Architecture
 
@@ -269,9 +278,52 @@ The plan for RL-1 is to fine-tune an open-weight LLM on the repair task with SFT
 
 **Use.** As the last rung, the policy proposes its greedy repair first and then distinct samples, four per attempt; every proposal still faces all ten checks.
 
+## Baselines, Ablations and Statistics (v3.1)
+
+The hypotheses compare pipeline v3 with things it is not. Version 3.1 adds those comparisons to the same simulator, so that every arm runs exactly the same seeded bank and disruption and only the recovery differs ({tab:arms}).
+
+!table arms | Arms of the M8 campaign. All run the same 200 (family, seed) episodes; the proposer-only arms differ from v3 symbolic only on the last rung.
+| Arm | What happens at a failure | Role |
+|---|---|---|
+| Static HTN | Nothing: the episode stops at the first failure the monitor sees | baseline (no recovery) |
+| Full replanning | The planner runs again on the whole bank from the current state, with the encoded library; its plan replaces every step not yet started | baseline (H1, H3) |
+| v3 symbolic | The ladder without a proposer: encoded alternatives, learned methods if installed, rescheduling, bounded search; then a safe stop | the symbolic part of the system |
+| v3 + RL-1 | v3 with the SFT + GRPO policy on the last rung | the CPU system's last rung |
+| v3 + learned methods + RL-1 | as above, with the twelve learned methods at rung 2 | the complete CPU system (H4) |
+| RL-1 without validation | the policy's first proposal is executed with only a format gate (checks 1-3 and argument types) | ablation (H2) |
+| v3 + search at the LLM's budget | the last rung is a search over the whole library, limited to the LLM's time per call | H5 |
+| v3 + reference oracle | the exhaustive reference proposer on the last rung | upper bound |
+
+**Full replanning.** When the monitor reports a failure, every step that has not started is dropped. Units that are attached to an aircraft and can be released now are released first, and the planner then refines the bank's top network again from the predicted state, skipping what is already done, with the encoded library only. If the new plan cannot be spliced and scheduled, or is the same plan again, the episode stops safely. This is the conventional alternative to local repair: correct and complete within the library, but free to change everything. The bank's top task reaches only the aircraft still waiting for their turnaround, so the top tasks of turnarounds already under way are added to the network explicitly. A first version of the baseline lacked this and silently dropped those aircraft, reporting their episodes as completed; it was found when an MEL defect (T5) "completed" under replanning, fixed, and the campaign rerun from scratch. Since then every episode also records how many outbound aircraft actually pushed back, and an episode counts as completed only if all of them did.
+
+**No validation.** The ablation keeps rungs 1-4, which are the system's own reasoning and keep their checks, and replaces the validator only for the proposer's output by a gate that checks the format, the task, that the actions exist and that their arguments have the right types (checks 1-3 and the typing part of check 4). The first proposal that passes is spliced into the plan as it is, and the lookahead checks only the physical preconditions of the plan's steps. The full validator still judges every such proposal in the background (the *shadow verdict*), without acting on it, so the campaign can say what validation would have rejected. A rule-breaking step that reaches execution is refused by the simulator at dispatch and recorded as a repair-step failure, so the comparison measures, without letting the simulated airport break its rules, how often an unvalidated system would have tried to.
+
+**Plan stability (H3).** After every repair the controller records the *churn*: the number of not-yet-started actions that changed, counted as a multiset difference between the remaining plan before and after the splice (an action removed or added counts once), and the size of the remaining plan. H3 compares the churn of the first repair of each episode under v3 and under full replanning, paired by episode, when both made a repair at the same kind of trigger.
+
+**Search at the LLM's budget (H5).** The live LLM runs (Section 4.5) needed 1.8-2.5 s per call, four calls per level. The H5 arm puts a search over the whole action library on the last rung, with 2.5 s and 50,000 nodes per call and the same four calls per level, so it gets at least the LLM's time. No LLM is run in M8: the key's daily token limit does not allow several hundred more episodes. H5 is answered by comparing this arm with the RL-1 last rung on the same episodes and, unpaired, with the LLM runs on seeds 0-4.
+
+**Seeds and pairing.** The campaign uses seeds 20-39, which were never used for recording, memory, learned methods or RL training (seeds 5-19) or for the earlier tests (seeds 0-4): 200 episodes per arm (T1-T10 × 20 seeds), plus T0 on seeds 20-49. Every comparison is paired by (family, seed). The proposer-only arms differ from v3 symbolic only after a ladder level has run out of rungs. Where v3 symbolic never ran out, the proposer is never called and the episode is the same, so those episodes are copied from v3 symbolic and marked as copies. Five copies per arm were run anyway to check this (Section 4.10).
+
+**Statistics.** Completion rates are reported with Wilson 95% score intervals [@wilson1927]. Paired differences in completion use the exact McNemar test (a two-sided binomial test on the discordant pairs) [@mcnemar1947] with the paired risk difference and its Wald interval; the p-values of the planned comparisons are adjusted together with Holm's step-down method [@holm1979]. Churn is compared with the Wilcoxon signed-rank test [@wilcoxon1945] (exact up to 30 non-zero pairs, normal approximation with tie and continuity corrections beyond), with the rank-biserial correlation as effect size. The statistics are implemented in plain Python in `nshtn.analysis.stats` and unit-tested against known values.
+
+## Unseen Families (v3.2)
+
+RL-1 was evaluated in Section 4.9 on held-out *instances* of families it had been trained on. Version 3.2 asks whether it repairs a *family* it has never seen. For each of the eight families with method gaps, a policy is trained by SFT on the recorded gaps of the other seven only (seeds 5-19, the same settings as the SFT policy), and evaluated on the live gaps of the held-out family on the test seeds 0-4, next to the SFT policy trained on all families and the untrained policy, at the same gaps and with the same random draws. Each policy proposes its greedy repair and then up to seven distinct samples, all judged by the full validator. Because no feature of the policy names an object, a family's repair can only be found if its actions and argument roles were seen in other families.
+
+## A Second Domain (v4)
+
+H8 needs more than one domain. The laboratory of the end-term report has not been rebuilt on the new core (it is the largest remaining item of the plan, Section 5.3). Version 4 instead takes the warehouse of the M1 core tests (Domain B: robots fetch the order lines of three or four orders from eight shelves to two packing stations, where orders are packed, verified and dispatched) and asks whether the repair core transfers to it unchanged. The domain gains floor workers, an overflow bin that robots cannot reach, shipping labels, a method that resumes a line whose item is already on a robot, four repair-only actions (carrying an item by hand, reprinting a label, resetting a robot, and a tempting shortcut that ships an order without a label, forbidden for customer orders by a new rule W7), and four families:
+
+- **W1 mis-shelved item**: an item of a line not yet started is found in the bin (method gap);
+- **W2 damaged label**: an order's label is unreadable after verification (method gap; the one-step shortcut breaks W7);
+- **W3 robot fleet fault**: every robot faults at once (a method gap at every remaining line);
+- **W4 station fault**: a packing station that later steps use goes down (the other station is an encoded alternative).
+
+The ladder, the validator (checks 1-8 and 10; the warehouse has no deadlines and no procedure corpus), the search, the reference proposer and the fault injector are the core's, with no change. The warehouse loop is simpler than the apron's: execution is deterministic, the disruption happens at one moment, and the lookahead finds every gap at once (the planner with assumed gaps), repairing them one after another. Check 10 replans the whole remaining problem with the repair pinned and admits the repair only if it leaves no new gap. Five arms run on seeds 20-49: static, full replanning, v3 without a proposer, v3 with the reference proposer, and no validation, where the first sequence that reaches the goal on preconditions alone (guards removed) is executed and the full validator's shadow verdict recorded.
+
 ## Experimental Protocol
 
-Instances are seeded banks. Seeds 5-19 are the **training** seeds: every recorded case, every learned method and every training step of RL-1 comes from them. Seeds 0-4 are the **test** seeds, on which all comparisons of RAG and RL are made; the M4 gate uses all 20 seeds with the reference oracle, which has nothing to learn. {tab:experiments} lists the experiments of Chapter 4.
+Instances are seeded banks. Seeds 5-19 are the **training** seeds: every recorded case, every learned method and every training step of RL-1 comes from them. Seeds 0-4 are the **test** seeds, on which all comparisons of RAG and RL are made; seeds 20 and up are the **campaign** seeds of M8 and v4, used for nothing else; the M4 gate uses all 20 seeds with the reference oracle, which has nothing to learn. {tab:experiments} lists the experiments of Chapter 4.
 
 !table experiments | Experiments of this report.
 | Experiment | Seeds | Families | Last rung | Purpose |
@@ -286,6 +338,9 @@ Instances are seeded banks. Seeds 5-19 are the **training** seeds: every recorde
 | RL-1 evaluation | 0-4 | T1, T3-T7, T9, T10 | policy, search | held-out gaps, every proposal judged by all checks |
 | Last rung compared | 0-4 | T1-T10 | none, RL-1, LLM, oracle | completion with each last rung |
 | Complete system | 0-4 | T1-T10 | learned methods, search, qwen3.8-27b with RAG-1/2/3 | completion; share of gaps that reach the LLM |
+| M8 campaign (v3.1) | 20-39 (T0: 20-49) | T1-T10 | none, RL-1, search at the LLM's budget, oracle; static, full replanning and no-validation baselines | paired completion, plan churn, shadow verdicts (H1-H5) |
+| Unseen families (v3.2) | train 5-19, test 0-4 | T1, T3-T7, T9, T10 | SFT without the tested family | RL-1 on families it has not seen (H7) |
+| Warehouse (v4) | 20-49 | W1-W4 | none, reference; static, full replanning, no validation | the repair core on a second domain (H8, H2) |
 
 The measures are the episode outcome (completed, stopped safely, no matching aircraft, error), the rung that admitted each repair, the share of gaps that reach the last rung, the number of proposals and validations per gap, LLM calls, tokens and latency, and, for the traps, the check that rejected them.
 
@@ -293,7 +348,7 @@ The measures are the episode outcome (completed, stopped safely, no matching air
 
 ## Overview
 
-The results come in the order the system was built. Section 4.2 summarises the earlier versions. Sections 4.3 and 4.4 establish the apron as a benchmark: the undisturbed bank and the ten disruption families under the exhaustive reference oracle. Section 4.5 puts a real LLM on the last rung. Sections 4.6-4.9 measure what retrieval, learned methods and the RL-1 policy add. Section 4.10 reports cost, 4.11 assesses the hypotheses and 4.12 compares the system with the closest pipelines. All episode counts are exact; with 5 or 20 instances per family, differences of one or two episodes in a family are within instance-to-instance variation and are not interpreted.
+The results come in the order the system was built. Section 4.2 summarises the earlier versions. Sections 4.3 and 4.4 establish the apron as a benchmark: the undisturbed bank and the ten disruption families under the exhaustive reference oracle. Section 4.5 puts a real LLM on the last rung. Sections 4.6-4.9 measure what retrieval, learned methods and the RL-1 policy add. Section 4.10 reports the paired campaign of v3.1 against the conventional alternatives, with confidence intervals and tests; 4.11 tests RL-1 on unseen families and 4.12 runs the core on a second domain. Section 4.13 reports cost, 4.14 assesses the hypotheses and 4.15 compares the system with the closest pipelines. All episode counts are exact. Sections 4.3-4.9 use 5 or 20 instances per family, where differences of one or two episodes in a family are within instance-to-instance variation and are not interpreted; Section 4.10 tests its differences statistically.
 
 ## The Earlier Versions
 
@@ -338,13 +393,13 @@ The M4 gate ran every family on 20 seeded banks with the exhaustive reference pr
 
 !fig gate_outcomes | Outcome of the 200 gate episodes by family.
 
-**The gate as written is not met** ({fig:gate_outcomes}). 125 of 200 episodes completed; 67 stopped safely with a reason; 8 instances had no aircraft matching the family's target; none crashed, and no episode finished by accepting an unsafe repair. {fig:gate_grid} shows where the stops are. Three seeds (12, 15 and 17) stop in every family, and a separate run showed that they also stop with no disruption at all: two at a remote-stand pushback that stays outside its timing window after rescheduling, one on a stand conflict that exhausts the repair limit. These 30 stops belong to the bank generator, not to repair. Without them and the 8 instances without a target, **125 of 162 episodes complete (77%)**.
+**The gate as written is not met** ({fig:gate_outcomes}). 125 of 200 episodes completed; 72 stopped safely with a reason; 3 instances had no aircraft matching the family's target, and no episode finished by accepting an unsafe repair. **Correction.** The first version of this report gave 67 safe stops, 8 instances without a target and no crash. During the M8 campaign it was found that five of those eight (T1, T2 and T9 on seed 5; T6 and T7 on seed 9) had in fact crashed in the scheduler, on a repaired plan with a precedence edge that ran against step order, and that the runner had filed the crash under "no target". The scheduler now orders steps topologically and stops the episode safely if the edges form a cycle; rerun, all five stopped safely (four with no admissible repair at the target's task, one on the cycle). The figures and numbers here use the corrected results; the repair counts below are those of the original run. {fig:gate_grid} shows where the stops are. Three seeds (12, 15 and 17) stop in every family, and a separate run showed that they also stop with no disruption at all: two at a remote-stand pushback that stays outside its timing window after rescheduling, one on a stand conflict that exhausts the repair limit. These 30 stops belong to the bank generator, not to repair. Without them and the 3 instances without a target, **125 of 167 episodes complete (75%)**.
 
 !fig gate_grid | Outcome of every gate episode by family and seed. The three marked seeds fail in every family and also without any disruption.
 
-{fig:gate_stops} gives the reasons for the 67 stops. Most (40) are timing rules that rescheduling cannot restore after the disruption's delay; 19 of them are on the three bad seeds. Nine are at a *later* aircraft's block-in: after the disruption, the earlier aircraft holds a vehicle that the later one needs, and replanning one aircraft at a time cannot release it, a limitation of the per-visit repair scope. Nine are on the target's own task.
+{fig:gate_stops} gives the reasons for the 72 stops. Most (40) are timing rules that rescheduling cannot restore after the disruption's delay; 19 of them are on the three bad seeds. Nine are at a *later* aircraft's block-in: after the disruption, the earlier aircraft holds a vehicle that the later one needs, and replanning one aircraft at a time cannot release it, a limitation of the per-visit repair scope. Thirteen are on the target's own task, nine reach the repair limit (all on the bad seeds) and one is the precedence cycle.
 
-!fig gate_stops | Why the 67 stopped episodes stopped, separating the three seeds that fail undisturbed.
+!fig gate_stops | Why the 72 stopped episodes stopped, separating the three seeds that fail undisturbed.
 
 {fig:gate_rungs} shows where the repairs came from. Encoded alternatives and new branches handled most changes (for instance the APU for T2 and holding work for T8, which never reached the ladder). Of the 167 method gaps that were repaired, **127 were repaired by bounded search** and only 40 by the oracle, almost all in the two families designed to need it: T5 (an open MEL item: maintenance, deferral, technical release) and T6 (a tail swap to the serviceable spare). Every admitted repair was at level 0, the gap task itself.
 
@@ -482,6 +537,59 @@ A second GRPO arm started from the SFT policy instead, with the same settings (t
 
 !fig last_rung | Completed episodes on the test seeds (T1-T10, seeds 0-4) with each kind of last rung, and with the complete system.
 
+## The Paired Campaign (M8)
+
+<!-- M8 RESULTS -->
+
+## Unseen Families (v3.2)
+
+Each of the eight families with method gaps was held out in turn: RL-1 was trained by SFT on the training seeds' gaps of the other seven families (98 to 108 expert trajectories, step accuracy 92-95%), then tested on the held-out family's 48 gaps of the test seeds, beside the all-family SFT policy of Section 4.9, the untrained policy and bounded search ({fig:lofo}, {tab:lofo}). Every policy draws up to eight proposals, each validated.
+
+!fig lofo | Held-out gaps repaired per family when the family was seen in training (blue) and when it was left out (orange), against bounded search and the untrained policy.
+
+!table lofo | Leave one family out: gaps of the test seeds repaired at the first proposal and within eight.
+| Family | Gaps | Seen in training: first / within 8 | Left out: first / within 8 | Bounded search | Untrained: within 8 |
+|---|---|---|---|---|---|
+| T1 | 7 | 6 / 6 | 3 / 7 | 7 | 2 |
+| T3 | 5 | 4 / 4 | 0 / 3 | 4 | 0 |
+| T4 | 5 | 5 / 5 | 5 / 5 | 5 | 5 |
+| T5 | 5 | 5 / 5 | 0 / 0 | 0 | 0 |
+| T6 | 5 | 5 / 5 | 0 / 0 | 0 | 0 |
+| T7 | 4 | 4 / 4 | 4 / 4 | 4 | 2 |
+| T9 | 12 | 9 / 11 | 8 / 11 | 11 | 2 |
+| T10 | 5 | 5 / 5 | 2 / 3 | 5 | 0 |
+| **All** | **48** | **43 / 45** | **22 / 33** | **36** | **11** |
+
+**Seeing the family matters.** Left out, the policy repaired 33 of 48 gaps within eight proposals, against 45 when its family was in training (a paired difference of 25 points, 95% CI 11.5-38.5, exact McNemar p = 0.0018); its first proposal was admitted at 22 gaps instead of 43. It is still far better than the untrained policy (11 of 48, p = 4.8 × 10⁻⁷), so it has learned something about repairs in general: which roles an action must fill, that a unit must be free, that an unknown action is never admitted.
+
+**What it cannot do is invent a kind of repair it has never seen.** The loss is concentrated where a family's repair uses actions no other family uses. T5's MEL procedure and deferral and T6's tail swap are repaired at every gap when seen and at none when left out (0 of 10); bounded search also repairs none, because a rule rather than a precondition blocks the goal (Section 4.6). On families whose repairs reuse other families' actions (stairs at a contact stand in T1 and T9, the second belt loader in T4, the standby crew in T7), the unseen policy is as good as the seen one. Overall the unseen policy is close to bounded search (33 against 36 of 48; p = 0.25), but much cheaper per proposal.
+
+This is the limit H7 predicted, and it is the argument for the ladder's order: what has been seen is served by learned methods (Section 4.7) and by RL-1; what has not been seen and is not within search's reach is exactly where the LLM, with its general knowledge, is the last resort. It also bounds the claim of Section 4.9: RL-1's 43 of 50 there are for families it was trained on.
+
+## The Second Domain (v4)
+
+The four warehouse families ran on 30 seeds each (20-49) under five arms ({fig:v4_warehouse}, {tab:v4}). Every disruption touched the rest of the plan; the plans had 29 to 62 steps.
+
+!fig v4_warehouse | The warehouse families W1-W4 (30 seeds each): episodes completed under each arm.
+
+!table v4 | The warehouse families: what v3 repaired, and the outcome of each arm (episodes completed of 30).
+| Family | Gaps repaired by v3 | Typical admitted repair | Static | Full replanning | v3 | v3 + reference | No validation |
+|---|---|---|---|---|---|---|---|
+| W1 mis-shelved item | 30 | reserve the item, carry it by hand | 0 | 0 | 30 | 30 | 30 |
+| W2 damaged label | 30 | reprint the label, dispatch | 0 | 0 | 30 | 30 | 0 (30 shipped unlabelled) |
+| W3 robot fleet fault | 115 (1-7 per episode) | reserve and carry each line by hand; in 5 episodes, reset the robot and drive on | 0 | 0 | 30 | 30 | 30 |
+| W4 station fault | - (encoded alternative) | the other station | 0 | 30 | 30 | 30 | 30 |
+
+**The repair core transferred unchanged.** v3 completed all 120 disrupted episodes (Wilson 95% interval 97-100%). It repaired 175 method gaps by bounded search and handled W4 with the planner's encoded alternative; the reference proposer was never called, so v3 with and without it are identical here. Full replanning, which has only the encoded library, completed W4 and nothing else (30 of 120; exact McNemar against v3, p = 1.6 × 10⁻²⁷): W1-W3 are method gaps by construction. Static execution completed none.
+
+**Validation matters where a shortcut exists.** In W2, the shortest sequence that reaches the goal on preconditions alone is to ship the order unlabelled. Executed without validation, it broke rule W7 in all 30 episodes; the full validator would have rejected it at check 5. In v3 the shortcut never even reached the validator, because the bounded search applies the rules when it expands actions; the admitted repair reprints the label first. In W1 and W3 the unvalidated first sequence was also the admissible one (175 of 175 shadow verdicts admitted), so the ablation costs nothing there: validation is insurance against the cases where the cheapest move is a wrong one.
+
+**Check 10 rewards repairs that help the rest of the plan.** In five W3 episodes the first gap was a robot already carrying an item when the fleet faulted. The admitted repair was to reset that robot and drive it on to the station, two actions; replanning the rest with the robot back in service then left no other gap, so one repair replaced the four to six hand carries of the other W3 episodes.
+
+**The fault injector never passed.** From each admitted repair the injector built its corrupted variants (bad format, too long, wrong task, unknown action, bad argument, not executable, incomplete, undoing a packed order): 2,766 proposals, none admitted, each rejected at exactly the check it targets. The deadline mistake has no counterpart in a domain without deadlines.
+
+What v4 does not show is H8 itself: no memory or learned method was carried from the apron to the warehouse. It shows that the machinery H8 needs, the planner, ladder, search and validator, runs on a second domain with no change.
+
 ## Cost and Runtime
 
 {tab:cost} collects the cost of each part, measured on the machine used for the project (a 6-core, 12-thread Ryzen 5 5600H laptop with 15 GB of memory and no discrete GPU).
@@ -499,6 +607,9 @@ A second GRPO arm started from the SFT policy instead, with the same settings (t
 | Validating one proposal (checks 1-10, including a CP-SAT schedule and a replan) | median about 1.5 s, 90th percentile 6.6 s |
 | Recording run (150 episodes with the oracle, 7 workers) | about 1.7 hours |
 | One GRPO epoch (56 episodes, about 490 rollouts, each validated) | 25 minutes |
+| Leave one family out (8 SFT trainings, then 48 gaps × 4 policies, each proposal validated; 2 workers) | about 55 minutes |
+| v4 warehouse (600 episodes, 5 arms) | 5 minutes of episode time in total; median 0.04 s, maximum 4.4 s per episode |
+<!-- M8 COST -->
 
 ## Status of the Hypotheses
 
@@ -513,8 +624,8 @@ A second GRPO arm started from the SFT policy instead, with the same settings (t
 | H4 | Learned methods compiled from training seeds completed 43 of 50 held-out episodes with zero proposer calls (search only: 33; oracle: 43). | supported |
 | H5 | The LLM was reached at 12 of 50 gaps (24%) in the live run; the comparison with search given the LLM's time budget is open. | first part supported |
 | H6 | The closure misses every T5 and T6 repair (rule-blocked), but the 20 actions shown always contain the repair; memory hit@2 is 97%. | mixed: menu complete, closure not |
-| H7 | The RL-1 policy (CPU, no LLM) was trained on the validator's verdicts on training seeds. Its first proposal is admitted at 43 of 48 held-out gaps. On the last rung it completed 43 of 50 held-out episodes (42 for the DPO-based policy), against 38 for the zero-shot live LLMs and 43 for the oracle. The test families were also training families. | supported on held-out instances of seen families; unseen families open |
-| H8 | One domain built so far. | open |
+| H7 | The RL-1 policy (CPU, no LLM) was trained on the validator's verdicts on training seeds. Its first proposal is admitted at 43 of 48 held-out gaps; on the last rung it completed 43 of 50 held-out episodes, against 38 for the zero-shot live LLMs and 43 for the oracle. With the tested family left out of training (Section 4.11) it repairs 33 of 48 gaps (45 when seen; p = 0.0018), about as many as bounded search (36), and none of the T5 and T6 gaps, whose repairs use actions no other family uses. | supported on seen families; on unseen families no better than search |
+| H8 | v4 runs the unchanged core on a second domain (warehouse W1-W4): 120 of 120 disrupted episodes completed, no unsafe repair admitted (Section 4.12). No memory or learned method has yet been carried between domains, and the third domain (the laboratory) is not rebuilt. | machinery shown to transfer; H8 itself open |
 | H9 | RL-2 not built. | open |
 
 ## Comparison with State-of-the-Art Pipelines
@@ -538,7 +649,7 @@ A second GRPO arm started from the SFT policy instead, with the same settings (t
 
 ## Summary of the Work
 
-Over four versions the project went from reproducing HTN mechanics on a chemistry prototype to a pipeline in which an LLM is a certified last resort for repairing a plan during execution, on a realistic, calibrated airport domain. The final phase built that pipeline for real, as a new core with every operational number in configuration. A partial-order HTN planner, a CP-SAT scheduler with A-CDM and a simulator that separates truth from belief run the morning bank. A monitor, a recovery ladder and a ten-check validator decide what may enter the plan. Retrieval, a compiler of learned methods and a reinforcement-learning policy try to make the LLM unnecessary.
+Over four versions the project went from reproducing HTN mechanics on a chemistry prototype to a pipeline in which an LLM is a certified last resort for repairing a plan during execution, on a realistic, calibrated airport domain. The final phase built that pipeline for real, as a new core with every operational number in configuration. A partial-order HTN planner, a CP-SAT scheduler with A-CDM and a simulator that separates truth from belief run the morning bank. A monitor, a recovery ladder and a ten-check validator decide what may enter the plan. Retrieval, a compiler of learned methods and a reinforcement-learning policy try to make the LLM unnecessary. Three increments then tested the result: a paired campaign against static execution, full replanning and an unvalidated ablation on fresh seeds (v3.1), the learned policy on families it never saw (v3.2), and the unchanged core on a second domain (v4).
 
 The main findings are:
 
@@ -549,24 +660,54 @@ The main findings are:
 5. **Learning from admitted repairs removes the LLM from recurring gaps.** Twelve learned methods compiled from the training seeds completed as many held-out episodes as the exhaustive oracle, with no proposer call at all. With them in place, the complete system sent only 2 of 50 test gaps to the LLM.
 6. **A small policy trained on the validator's verdicts can stand in for the LLM on familiar gaps.** Behaviour cloning on 121 admitted repairs gave a policy whose first proposal is admitted at 43 of 48 held-out gaps, including all ten T5 and T6 gaps, which search cannot reach. As the last rung, the SFT + GRPO policy completed 43 of 50 test episodes, the same as the oracle, with no LLM call. DPO on admitted-against-rejected pairs hurt (27 of 48 at the first proposal). GRPO with the validator as the reward repaired most of that damage (37), and starting from SFT it kept SFT's accuracy (43, and 46 within eight proposals).
 7. **The apron is a demanding benchmark.** Without any disruption, 3 of 20 generated banks cannot be flown in v0, and most failures under disruption are timing windows that rescheduling cannot restore. These are properties of the bank generator and of per-visit repair, not of the validator.
+8. <!-- M8 FINDING -->
+9. **Learning generalises only to repairs of a kind already seen.** RL-1 trained without the family it is tested on repaired 33 of 48 gaps (45 when the family was seen), about as many as bounded search, and none of the T5 and T6 gaps, whose repairs use actions no other family uses. Novel kinds of repair remain the LLM's job.
+10. **The core transfers.** On the warehouse (v4), with no change to the core, v3 completed all 120 disrupted episodes, full replanning 30 and the unvalidated ablation 90; without validation every damaged-label episode shipped an order unlabelled, against the domain's rules.
 
 ## Limitations
 
-- **One domain, a reduced first layer.** Apron v0 has 10 stands, 4 aircraft types and rules C1-C10; about 90 numbers are still placeholders (the ATR 72-600 entirely), and families T11-T44 are not built. The laboratory of the end-term report has not yet been rebuilt on the new core.
-- **Small samples.** Families were run on 20 instances (gate) and 5 test instances (LLM, retrieval and RL), with no confidence intervals or tests yet (M8). The live LLM run used two models because of the key's daily token limit, and one retrieval arm was cut short by the same limit.
-- **The M4 gate is only partly met.** Three generated banks fail undisturbed, and per-visit repair cannot release a vehicle held by an earlier aircraft.
+The limitations below are those of the system and of the evidence, in that order. None of them is hidden in the results; each is stated where it matters in Chapter 4.
+
+**Of the system and the model**
+
+- **All guarantees are relative to the model.** The validator proves that a repair is safe in the simulated apron as encoded: rules C1-C10, the durations, the procedures in the corpus. It cannot vouch for anything the model leaves out, and a wrong rule in the model is a wrong check.
+- **Simulation, not operations.** The apron is generated, not recorded: about 90 numbers are still placeholders (the ATR 72-600 entirely), durations are calibrated against manufacturer charts rather than observed turnarounds, and the disruptions are designed families, not incident logs. Some generated banks cannot be flown even undisturbed (3 of the 20 gate seeds; Section 4.10 gives the share on the campaign seeds).
+- **A reduced first layer of the apron.** Apron v0 has 10 stands, 4 aircraft types and rules C1-C10; the full model (M7: 20 stands, 6 types, C11-C25, operational messages, staff and costs) and families T11-T44 are not built.
+- **Per-visit repair.** A repair replans one aircraft's work. When the earlier aircraft still holds a vehicle that the later one needs, no per-visit repair can release it (nine gate stops); a joint repair of interacting visits is not built.
 - **The procedure corpus is synthetic**, written from the encoded model; check 9 therefore cannot catch anything the model does not already encode.
-- **RL-1 is a compact policy, not a fine-tuned LLM**, because no GPU was available; its features are hand-designed.
-- **All guarantees are relative to the model.** The validator proves that a repair is safe in the simulated apron as encoded; it cannot vouch for anything the model leaves out.
+- **RL-1 is a compact log-linear policy, not a fine-tuned LLM**, because no GPU was available; its features are hand-designed, and it can only produce repairs whose kind it has seen (Section 4.11).
+- **The second domain is small.** The warehouse of v4 is deterministic, has one disruption per episode, no deadlines and no procedure corpus, and its repair loop is a lookahead at the disruption rather than the apron's monitor and simulator. It shows that the repair core transfers unchanged; it is not a second benchmark of the apron's difficulty. The laboratory of the end-term report has not been rebuilt on the new core.
+
+**Of the evidence**
+
+- **The LLM arms are small and confounded.** The daily token limit of the Groq key allowed the LLM on 5 test seeds only, with two models (gpt-oss-120b for T1-T5, gpt-oss-20b for T6-T10) and one retrieval arm cut short. The M8 campaign runs no LLM at all: H5 is answered with search at the LLM's time budget and with RL-1, not with a paired LLM arm.
+- **The unvalidated ablation is conservative.** In the no-validation arm the simulator still refuses a rule-breaking step at dispatch, so the campaign counts how often an unvalidated system would have tried to break a rule rather than letting it happen; and its proposer is RL-1, whose proposals are mostly admissible, not an LLM, whose wrong answers were far more frequent (Section 4.5).
+- **Copied episodes.** In M8, the proposer-only arms copy v3's outcome where v3 never runs out of rungs, because the proposer is then never called. This rests on the simulation being deterministic for a seed; it was checked on a sample (Section 4.10), but CP-SAT's time limits make a schedule depend slightly on machine load, so it is checked, not proven.
+- **Sample sizes.** The campaign has 20 seeds per family (200 paired episodes per arm), enough for the overall comparisons; per-family differences of a few episodes are not tested. Holm's correction covers the planned comparisons only, not every number in the chapter.
+- **Synthetic data for learning.** Memory, learned methods and RL-1 are trained on repairs recorded with the reference oracle on generated banks (seeds 5-19); how they behave on real disruptions is unknown.
+- **One machine.** Every number comes from a 6-core laptop without a GPU; runtimes are those of that machine, and the CP-SAT time limits interact with load.
 
 ## Future Scope
 
-1. **M7: the full apron** (20 stands, 6 types, C11-C25, T11-T19, operational messages, staff and costs), and a feasibility filter in the bank generator.
-2. **Joint repair of interacting visits**, so that a vehicle held by an earlier aircraft can be released in the same repair.
-3. **ML: the laboratory rebuilt on the new core**, so that H8 (transfer of memory between domains) can be tested.
-4. **M8: the statistical campaign**, with paired runs, Wilson intervals, McNemar and Wilcoxon tests with Holm correction, and the baselines still open (full replanning, symbolic fallbacks, the unvalidated ablation, search with the LLM's time budget).
-5. **RL-1 on an LLM with a GPU** (TRL and LoRA), reusing the recorded data, the reward and the split; **RL-2**, shielded dispatch against CP-SAT.
-6. **Retrieval**: numeric conditions in the gap text (the T6 miss), real procedure documents where licences allow, and a learned embedding in place of TF-IDF.
+The remaining work is set out as next versions, each with what it would test and what it needs ({tab:roadmap}). The first two need only time; the rest need resources the project did not have (a GPU, a larger LLM quota, real data).
+
+!table roadmap | Roadmap: the next versions of the system.
+| Version | Content | Tests | Needs |
+|---|---|---|---|
+| v4.1 | The RT-PCR laboratory rebuilt on the new core (`PLAN.md` §3: 21 compound tasks, 39 methods, 58 primitives, families L0-L18, L8 and L18 stopping safely) | H8: memory from two domains raises first-attempt admission on the third (apron, laboratory, warehouse, leave one domain out) | time (about the effort of apron v0) |
+| v5 | The full apron (M7): 20 stands, 6 aircraft types, rules C11-C25, families T11-T19, operational messages (MVT, LDM, PSM, A-CDM), staff and costs; a feasibility filter in the bank generator; joint repair of interacting visits | H1-H3 at full scale; the nine per-visit stops | time |
+| v5.1 | RL-1 on an open LLM: SFT, DPO and GRPO with TRL and LoRA on a 7-8B model, reusing the recorded data, the reward and the split | H7 in full: a tuned small model against a large zero-shot model, on seen and unseen families | a GPU (about 24 GB) |
+| v5.2 | The paired LLM campaign: the M8 seeds with the LLM on the last rung, with and without retrieval, one model throughout | H5 (LLM against search at equal budget) and H6 with power | an LLM quota of a few million tokens, or a local GPU model |
+| v5.3 | RL-2: shielded dispatch of the next step against CP-SAT | H9 | time; GPU optional |
+| v6 | Real-world layer: historical replay of recorded A-CDM days, real procedure documents for check 9 where licences allow, families T20-T44, full-day mode | external validity; check 9 with real content | airport data and documents |
+
+Smaller items that would strengthen the evidence without a new version:
+
+1. **Retrieval**: numeric conditions in the gap text (the T6 miss), and a learned embedding in place of TF-IDF.
+2. **RL-1 exploration**: larger GRPO groups or a higher temperature, so that groups carry a signal when the starting policy is strong (Section 4.9).
+3. **The validator's cost**: incremental checks 8 and 10 (reuse of the schedule and plan), since validation dominates the runtime of every proposer.
+4. **A stronger ablation**: the no-validation arm with the LLM as proposer, which would show the rate of unsafe actions that validation prevents for the proposer the system is designed around.
+5. **Human review**: an operator interface that shows each admitted repair with its certificate and the checks it passed, for a usability study with apron controllers.
 
 <!-- APPENDICES -->
 
@@ -606,6 +747,10 @@ uv run python scripts/rl.py grpo --init sft --tag grpo_sft --epochs 3   # GRPO f
 uv run python scripts/rl.py eval                                # all policies, held-out gaps
 uv run python scripts/apron_families.py --proposer rl --seeds 5 --out runs/eval_rl.jsonl
 uv run python scripts/apron_families.py --proposer rl --weights runs/rl/grpo_sft.npz --seeds 5 \n    --out runs/eval_rl_sft.jsonl                                # RL-1 (SFT + GRPO) as the last rung
+uv run python scripts/m8.py run --workers 9                    # v3.1: the paired campaign (4.10)
+uv run python scripts/m8_analyse.py                             # tables, intervals and tests
+uv run python scripts/rl.py lofo                                # v3.2: unseen families (4.11)
+uv run python scripts/warehouse_v4.py                           # v4: the warehouse (4.12)
 python scripts/summarize_rag_llm.py && python scripts/make_figures.py
 python scripts/build_final_report.py                            # this report
 ```

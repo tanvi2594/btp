@@ -85,3 +85,19 @@ def test_topological_order_handles_backward_edges_and_rejects_cycles() -> None:
     assert _topological([0, 1, 2], preds) == [0, 2, 1]
     with pytest.raises(ValueError, match="cycle"):
         _topological([0, 1], {0: [(1, 0)], 1: [(0, 0)]})
+
+
+def test_full_replanning_keeps_turnarounds_under_way() -> None:
+    # regression: the bank task reaches only pending visits, so a turnaround that has
+    # begun must be added to the network, or full replanning silently drops the aircraft
+    from nshtn.core.state import State
+    from nshtn.domains.apron.simulation import ApronAdapter
+
+    adapter = ApronAdapter(["V01a", "V02a", "V03a"])
+    state = State(facts=frozenset({("turn_open", "V01a"), ("turn_open", "V03a"), ("pending_turn", "V02a")}))
+    net = adapter.bank_network(state, {"V01a", "V02a", "V03a"})
+    names = [(t.name, t.args) for t in net.items]
+    assert names[0] == ("operate_bank", ("BANK",))
+    assert ("turnaround", ("V01a",)) in names and ("turnaround", ("V03a",)) in names
+    assert ("turnaround", ("V02a",)) not in names  # still pending: operate_bank reaches it
+    assert net.order == ()

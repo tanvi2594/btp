@@ -61,3 +61,7 @@ boeing_737max: 'Boeing Commercial Airplanes, "737 MAX Airplane Characteristics f
 boeing_787: 'Boeing Commercial Airplanes, "787 Airplane Characteristics for Airport Planning," D6-58333, revision Q, October 2025, section 5.2.1.'
 gptoss: 'OpenAI, "gpt-oss-120b and gpt-oss-20b model card," arXiv:2508.10925, 2025.'
 qwen3: 'Qwen Team, "Qwen3 technical report," arXiv:2505.09388, 2025.'
+wilson1927: 'E. B. Wilson, "Probable inference, the law of succession, and statistical inference," J. American Statistical Association, vol. 22, no. 158, pp. 209-212, 1927.'
+mcnemar1947: 'Q. McNemar, "Note on the sampling error of the difference between correlated proportions or percentages," Psychometrika, vol. 12, no. 2, pp. 153-157, 1947.'
+holm1979: 'S. Holm, "A simple sequentially rejective multiple test procedure," Scandinavian J. Statistics, vol. 6, no. 2, pp. 65-70, 1979.'
+wilcoxon1945: 'F. Wilcoxon, "Individual comparisons by ranking methods," Biometrics Bulletin, vol. 1, no. 6, pp. 80-83, 1945.'
