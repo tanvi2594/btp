@@ -95,9 +95,9 @@ def test_full_replanning_keeps_turnarounds_under_way() -> None:
 
     adapter = ApronAdapter(["V01a", "V02a", "V03a"])
     state = State(facts=frozenset({("turn_open", "V01a"), ("turn_open", "V03a"), ("pending_turn", "V02a")}))
-    net = adapter.bank_network(state, {"V01a", "V02a", "V03a"})
+    net = adapter.bank_network(state, ["V03a", "V02a", "V01a"])  # order of finishing
     names = [(t.name, t.args) for t in net.items]
-    assert names[0] == ("operate_bank", ("BANK",))
-    assert ("turnaround", ("V01a",)) in names and ("turnaround", ("V03a",)) in names
+    # begun turnarounds first, in the order given: V03a may still hold the stand V01a needs
+    assert names[:3] == [("turnaround", ("V03a",)), ("turnaround", ("V01a",)), ("operate_bank", ("BANK",))]
     assert ("turnaround", ("V02a",)) not in names  # still pending: operate_bank reaches it
     assert net.order == ()

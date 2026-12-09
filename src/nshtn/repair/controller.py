@@ -68,9 +68,10 @@ class OwnerAdapter(Protocol):
         something already under way (Domain C: releasing a unit that is attached)."""
         ...
 
-    def bank_network(self, state: State, owners: set[str]) -> TaskNetwork:
+    def bank_network(self, state: State, owners: Sequence[str]) -> TaskNetwork:
         """The whole remaining problem's top network (for the full-replanning baseline):
-        what has not begun, plus the top tasks of ``owners`` that have begun."""
+        what has not begun, plus the top tasks of ``owners`` that have begun, in the
+        order given (the order in which they finish under the current schedule)."""
         ...
 
 
@@ -230,29 +231,49 @@ class _Site:
         assert isinstance(spliced, Splice)  # nothing is checked, so nothing can block it
         return spliced
 
+    def _task_done(self, path: tuple[str, ...], state: State) -> bool:
+        """Whether the innermost task on ``path`` has a goal that already holds."""
+        if not path:
+            return True
+        name, _, rest = path[-1].split("#")[0].partition("(")
+        task = TaskInstance.of(name, *(x for x in rest.rstrip(")").split(",") if x))
+        goal = self.domain.task_goal(task) if name in self.domain.tasks else frozenset()
+        return bool(goal) and state.holds_all(goal)
+
     def replan_all(self) -> Splice | Rejection:
         """Full replanning (baseline): the planner runs again on the whole problem (the
         bank's top network) from now, with the encoded library, and its plan replaces
         every step not yet started. Work already done is skipped, as in any re-refinement."""
         engine, adapter, cfg = self.c.engine, self.c.adapter, self.c.cfg
         unstarted = [i for i in sorted(engine.actions) if i not in engine.started]
-        # from scratch: every release of a unit already in place that can run now runs
-        # first (work under way is abandoned and redone if still needed), then the whole
-        # bank is replanned
+        # from scratch: a unit whose service is finished is released first (replanning
+        # skips finished tasks, and with them their releases); a unit still needed to end a
+        # service (stairs to end boarding) stays attached and is replanned with it; then
+        # the whole bank is replanned
+        paths = {s.index: s.task_path for s in engine.plan.steps}
         tails: list[int] = []
         start = self.state
         for i in unstarted:
             a = engine.actions[i]
-            if adapter.committed(a, self.state) and self.domain.applicable(start, a, temporal=False).ok:
+            if (
+                adapter.committed(a, self.state)
+                and self._task_done(paths.get(i, ()), start)
+                and self.domain.applicable(start, a, temporal=False).ok
+            ):
                 tails.append(i)
                 start = self.domain.apply(start, a)
-        # the owners whose work is not finished: the bank network alone would leave out
-        # those whose top task has already begun
-        owners = {
-            o
-            for i in unstarted
-            if i not in tails and (o := adapter.owner_of(engine.actions[i], self.state)) is not None
-        }
+        # the owners whose work is not finished (the bank network alone would leave out
+        # those whose top task has already begun), in the order in which they finish under
+        # the current schedule, which is the order the planner needs: an aircraft still on
+        # a stand must leave before the next one blocks in
+        waiting = set(unstarted) - set(tails)
+        last: dict[str, int] = {}
+        for i, a in engine.actions.items():
+            o = adapter.owner_of(a, self.state)
+            if o is not None and i in engine.schedule.start:
+                last[o] = max(last.get(o, engine.schedule.start[i]), engine.schedule.start[i])
+        pending = {o for i in waiting if (o := adapter.owner_of(engine.actions[i], self.state)) is not None}
+        owners = sorted(pending, key=lambda o: (last.get(o, 0), o))
         result = plan(
             self.domain,
             start,

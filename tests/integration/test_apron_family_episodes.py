@@ -116,3 +116,19 @@ def test_without_a_proposer_an_llm_family_stops_safely() -> None:
     assert ("mel_open", ep.target, "pack") in res.truth.facts
     assert ("mel_deferred", ep.target, "pack") not in res.truth.facts
     assert ("departed", ep.target) not in res.truth.facts
+
+
+@pytest.mark.timeout(900)
+def test_full_replanning_baseline_keeps_every_aircraft() -> None:
+    # the M8 baseline: where the encoded library covers the disruption, replanning the
+    # whole bank completes with every outbound aircraft pushed back (regression: begun
+    # turnarounds were once dropped, then planned out of time order, then lost the stairs
+    # needed to end boarding)
+    ep = run_episode(
+        CFG, 25, family=FAMILIES["T2"], domain=DOMAIN, settings=SETTINGS, repair_overrides={"mode": "replan"}
+    )
+    res = ep.result
+    assert res.status == "completed", res.reason
+    assert res.repairs and res.repairs[0]["outcome"] == "full_replan"
+    m = ep.metrics()
+    assert m["departed"] == m["departures"] > 0

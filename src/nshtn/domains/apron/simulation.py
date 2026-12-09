@@ -362,11 +362,13 @@ class ApronAdapter:
     def __init__(self, visits: Sequence[str]) -> None:
         self.visits = frozenset(visits)
 
-    def bank_network(self, state: State, owners: set[str]) -> TaskNetwork:
+    def bank_network(self, state: State, owners: Sequence[str]) -> TaskNetwork:
         # operate_bank reaches only the visits still pending; a turnaround already opened
         # is added explicitly, or replanning would silently drop that aircraft
-        begun = sorted(v for v in owners if ("turn_open", v) in state.facts)
-        return TaskNetwork.parallel(*network().items, *(self.owner_task(v) for v in begun))
+        begun = [v for v in owners if ("turn_open", v) in state.facts]
+        # listed first and in plan order: the planner refines left to right, and these
+        # aircraft are ahead in time (one may still hold the stand the next one needs)
+        return TaskNetwork.parallel(*(self.owner_task(v) for v in begun), *network().items)
 
     def owner_of(self, action: GroundAction, state: State) -> str | None:
         return next((x for x in action.args if x in self.visits), None)
