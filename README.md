@@ -52,6 +52,8 @@ uv run python scripts/apron_families.py --proposer llm --rag rerank,memory,proce
 # v3.1: the paired M8 campaign (baselines, ablation, statistics) on seeds 20-39, resumable
 uv run python scripts/m8.py run --workers 9
 uv run python scripts/m8_analyse.py                 # runs/m8/analysis.{json,md}
+uv run python scripts/m8.py run --workers 12 --arms tp_cpsat tp_fcfs tp_planner   # scheduler comparison
+uv run python scripts/throughput_analyse.py         # runs/m8/throughput_sched.json
 
 # v3.2: RL-1 trained without the family it is tested on; v4: the warehouse families W1-W4
 uv run python scripts/rl.py lofo

@@ -66,6 +66,25 @@ ARMS: dict[str, tuple[str, dict[str, Any], list[str] | None, str]] = {
         "H5: search over the whole library at the LLM's time per call, on the last rung",
     ),
     "oracle": ("reference", {}, None, "upper bound: exhaustive reference proposer on the last rung"),
+    # throughput: the complete CPU system under three schedulers, on T0 and T1-T10
+    "tp_cpsat": (
+        "rl",
+        {"weights": SFT_GRPO, "learned": LEARNED},
+        ["T0", *FAMILIES],
+        "throughput: the complete CPU system with CP-SAT (as v3_learned_rl, plus T0)",
+    ),
+    "tp_fcfs": (
+        "rl",
+        {"weights": SFT_GRPO, "learned": LEARNED, "schedule": "fcfs"},
+        ["T0", *FAMILIES],
+        "throughput: the complete CPU system with first-come-first-served dispatch",
+    ),
+    "tp_planner": (
+        "rl",
+        {"weights": SFT_GRPO, "learned": LEARNED, "schedule": "planner"},
+        ["T0", *FAMILIES],
+        "throughput: the complete CPU system with the planner's units, dispatched as early as possible",
+    ),
 }
 
 

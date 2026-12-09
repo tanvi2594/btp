@@ -77,6 +77,9 @@ def run_one(
 ) -> dict[str, Any]:
     opts = opts or {}
     cfg, domain = _setup()
+    if opts.get("schedule"):  # a greedy dispatch baseline in place of CP-SAT (throughput comparison)
+        schedule = cfg.sim.schedule.model_copy(update={"method": opts["schedule"]})
+        cfg = cfg.model_copy(update={"sim": cfg.sim.model_copy(update={"schedule": schedule})})
     if opts.get("learned"):
         domain = _learned(opts["learned"])
     family: FamilySpec = load_family(FAMILIES / f"{family_id}.yaml")
@@ -191,6 +194,7 @@ def run_one(
         "llm_calls": res.llm_calls,
         "rl_calls": getattr(proposer, "calls", 0) if proposer_name == "rl" else 0,
         "learned": bool(opts.get("learned")),
+        "scheduler": cfg.sim.schedule.method,
         "rag": opts.get("rag", []),
         "llm_tokens": [getattr(proposer, "prompt_tokens", 0), getattr(proposer, "completion_tokens", 0)],
         "llm_latency_s": round(getattr(proposer, "latency_s", 0.0), 1),

@@ -1,6 +1,6 @@
 # Adaptive Neuro-Symbolic HTN Planning with LLM-Guided Local Repair
 
-*Project I16 (MCD411 and its continuation), Department of Mechanical Engineering, IIT Delhi. Suhani Bansal (2023ME20411) and Tanvi Nagar (2023ME20717); supervisor Prof. Shaurya Shriyam. Status report of 9 December 2026: the whole project to date, from the first prototype to the final-phase implementation.*
+*Project I16 (MCD411 and its continuation), Department of Mechanical Engineering, IIT Delhi. Suhani Bansal (2023ME20411) and Tanvi Nagar (2023ME20717); supervisor Prof. Shaurya Shriyam. Status report of 10 December 2026: the whole project to date, from the first prototype to the final-phase implementation.*
 
 ## 1. In plain terms
 
@@ -29,7 +29,8 @@
   - A small policy trained by reinforcement learning on the validator's verdicts proposed an accepted fix at the first try in 43 of 48 test problems, and, used in place of the LLM, completed 43 of 50 test mornings, as many as the perfect oracle.
   - The complete system (learned recipes, then search, then the LLM with retrieval) completed 43 of 50 test mornings and needed the LLM for only 2 of 50 problems.
 - **Fair comparison (§7b).** On 200 disrupted mornings never used before, the repair system got 74% of the scheduled flights out, against 17% with no recovery and 25% when the whole morning was replanned with the existing recipes; it completed 54% of the mornings in full, against 8% and 16%. Without the validator, the same fix-suggesting policy completed fewer mornings, and 84% of its unchecked suggestions were wrong.
-- **Unseen disruption types (§7b).** The learning policy, trained without one kind of disruption, still fixed 33 of 48 problems of that kind (45 when it had seen it), about as many as plain search; it fixed none of the problems that need a procedure no other disruption uses. That is where the LLM's general knowledge is still needed.
+- **Other ways of scheduling (§7b).** With the same plan, repair loop and validator, the optimising scheduler (CP-SAT) got 74% of the scheduled flights out on the disrupted mornings, against 56% for first come, first served and 26% for keeping the planner's own vehicle choices; even on undisturbed mornings it got 93% out against 72% and 48%. It needs about 25 times as much computing time (81 s against 3 s per morning).
+- **Unseen disruption types (§7b). The learning policy, trained without one kind of disruption, still fixed 33 of 48 problems of that kind (45 when it had seen it), about as many as plain search; it fixed none of the problems that need a procedure no other disruption uses. That is where the LLM's general knowledge is still needed.
 - **A second domain (§7b).** In a warehouse with four new kinds of disruption, the same repair loop, unchanged, completed all 120 disrupted runs; replanning everything completed 30 (only where an encoded alternative existed), and without the validator, every run of one family shipped orders without labels, which its rules forbid.
 
 ## 2. Project timeline and versions
@@ -263,6 +264,21 @@ Everything learned comes from the training mornings (seeds 5-19); everything is 
 - **Where replanning wins.** When a ground power unit fails (T2), replanning completed 14 of 20 against our 9: fixing one aircraft at a time cannot move other aircraft's work, and replanning the whole morning can. That is why the next version (v3.3) adds full replanning as the last symbolic step.
 - **Checks.** Fifteen runs repeated as a check gave exactly the same result. Eight runs disturbed while the computer slept were thrown away and run again.
 
+**Other ways of scheduling.** Our system turns each plan into a timetable with an optimiser (CP-SAT), which decides which vehicle serves which aircraft and in what order, so as to keep flights close to their target times. Two simpler ways of doing the same job were written and put in its place, with everything else unchanged: *first come, first served* (each request gets the free vehicle that can arrive first, as a ramp desk without a planning tool would do), and *the planner's own vehicles*, started as early as possible. All three ran on the same 220 mornings.
+
+| Scheduler | Mornings fully completed (no disruption, of 20) | Flights out (no disruption) | Mornings fully completed (disrupted, of 200) | Flights out (disrupted) | Flights within 15 min of target (disrupted) | Computing time per morning |
+|---|---|---|---|---|---|---|
+| Optimiser, CP-SAT (our system) | 16 | 93% | 108 (54%) | 74% | 41% | 81 s |
+| First come, first served | 7 | 72% | 56 (28%) | 56% | 29% | 3.3 s |
+| Planner's own vehicles, as early as possible | 5 | 48% | 21 (10%) | 26% | 14% | 2.3 s |
+
+- **The optimiser gets about 2 more aircraft out per disrupted morning than first come, first served, and about 5.5 more than the planner's own vehicles.** All of these differences are far beyond chance (p below 10⁻⁸).
+- **Where both completed the morning, the optimiser's flights were about 3 minutes less late on average.**
+- **Why the simple rules lose flights.** First come, first served gives a vehicle to whoever asks first, and that aircraft keeps it until done. A tug can sit at an aircraft that will not leave for 48 minutes while an aircraft due earlier waits for it and leaves late. Keeping the planner's vehicles fixed is worse: two aircraft can each hold a vehicle the other needs (45 disrupted mornings stopped this way).
+- **The cost.** The optimiser spends most of the system's computing time (88%), but 81 s is small against a morning of about two and a half hours of departures.
+- **Check.** The optimiser run repeated the fair-comparison run of the complete system: all 200 disrupted mornings ended the same way (108 completed).
+- **Limits.** Both simple schedulers were written by us; a smarter rule (serving aircraft in order of their departure times) would narrow the gap.
+
 **Unseen disruption types (v3.2).** The small learning policy was trained eight times, each time without one of the eight disruption types, and tested on the type it had not seen.
 
 | | Fixed at the first try | Fixed within 8 tries (of 48) |
@@ -304,6 +320,8 @@ Everything learned comes from the training mornings (seeds 5-19); everything is 
 - The paired campaign (v3.1) is CPU-only: the LLM's role is played by the learned policy and by search at the LLM's time budget.
 - The warehouse (v4) shows the core transfers, but not that memory learned on the airport helps the warehouse (H8).
 - Three of the twenty generated mornings cannot be flown even undisturbed; the generator needs a feasibility filter.
+- The schedulers compared with CP-SAT are simple rules written by us, not a commercial ground-handling system or the best rule an operator could use.
+- A morning counts as completed when every departure pushed back, even if one left after its one-hour deadline (a few per approach); counting those as failures changes no conclusion.
 
 ## 9. What comes next
 
@@ -326,6 +344,7 @@ uv run python scripts/apron_families.py --seeds 20 --workers 6          # refere
 export GROQ_API_KEY=...                         # never commit it; or put it in a .env file
 uv run python scripts/apron_families.py --proposer llm --seeds 5        # live LLM run
 uv run python scripts/m8.py run --workers 9 && uv run python scripts/m8_analyse.py   # paired campaign
+uv run python scripts/m8.py run --workers 12 --arms tp_cpsat tp_fcfs tp_planner && uv run python scripts/throughput_analyse.py   # other schedulers
 uv run python scripts/rl.py lofo                # unseen families
 uv run python scripts/warehouse_v4.py           # second domain
 python scripts/build_report.py                  # this PDF

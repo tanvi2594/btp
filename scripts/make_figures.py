@@ -915,6 +915,59 @@ def fig_v4() -> None:
     save(fig, "v4_warehouse")
 
 
+SCHED_ORDER = ["tp_cpsat", "tp_fcfs", "tp_planner"]
+SCHED_LABEL = {
+    "tp_cpsat": "CP-SAT (the system)",
+    "tp_fcfs": "first come, first served",
+    "tp_planner": "planner's units, as early as possible",
+}
+
+
+def fig_sched_throughput() -> None:
+    path = RUNS / "m8" / "throughput_sched.json"
+    if not path.exists():
+        return
+    res = json.loads(path.read_text(encoding="utf-8"))
+    metrics = [  # (key, label, denominator)
+        ("completed", "banks completed", "n"),
+        ("departed", "departures pushed back", "scheduled"),
+        ("on_time_15", "departures within 15 min\nof their target", "scheduled"),
+    ]
+    fig, axes = plt.subplots(1, 2, figsize=(7.2, 2.9), sharey=True)
+    for ax, (scope, title) in zip(
+        axes,
+        (("undisturbed", "T0, no disruption (20 banks)"), ("disrupted", "T1-T10, disrupted (200 banks)")),
+        strict=True,
+    ):
+        summ = res[scope]["summary"]
+        h = 0.26
+        for k, arm in enumerate(SCHED_ORDER):
+            d = summ[arm]
+            for i, (key, _, denom) in enumerate(metrics):
+                v = 100 * d[key] / max(1, d[denom])
+                y = i + (k - 1) * h
+                ax.barh(
+                    y,
+                    v,
+                    height=h * 0.92,
+                    color=SERIES[k],
+                    edgecolor="white",
+                    label=SCHED_LABEL[arm] if i == 0 else None,
+                )
+                ax.text(v + 1.0, y, f"{v:.0f}", va="center", fontsize=6.5, color=INK2)
+        ax.set_yticks(range(len(metrics)), [m[1] for m in metrics])
+        if ax is axes[0]:  # the axes share y: inverting both would undo it
+            ax.invert_yaxis()
+        ax.set_xlim(0, 110)
+        ax.set_xlabel("share of banks or of scheduled departures (%)")
+        style(ax, "x")
+        ax.set_title(title, fontsize=9)
+    handles, labels = axes[0].get_legend_handles_labels()
+    fig.legend(handles, labels, loc="upper center", ncol=3, frameon=False, fontsize=7.5, bbox_to_anchor=(0.5, 1.02))
+    fig.suptitle("Throughput of the complete system under three schedulers", y=1.10, fontsize=10, fontweight="bold")
+    save(fig, "sched_throughput")
+
+
 def main() -> None:
     for f in (
         fig_timeline,
@@ -939,6 +992,7 @@ def main() -> None:
         fig_m8_h2,
         fig_lofo,
         fig_v4,
+        fig_sched_throughput,
     ):
         try:
             f()

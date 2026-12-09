@@ -257,6 +257,9 @@ class ScheduleParams(FrozenModel):
     deterministic_time: float
     max_wall_s: float
     horizon_s: int
+    # cpsat: the optimising scheduler (the system); fcfs / planner: greedy dispatch
+    # baselines for the throughput comparison (nshtn.schedule.dispatch)
+    method: Literal["cpsat", "fcfs", "planner"] = "cpsat"
 
 
 class SimParams(FrozenModel):

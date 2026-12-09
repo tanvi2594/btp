@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import dataclasses
 import itertools
+import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -52,6 +53,7 @@ from nshtn.repair.proposers.base import Proposer
 from nshtn.repair.settings import RepairSettings, load_repair_settings
 from nshtn.retrieval.procedures import load_corpus
 from nshtn.schedule.cpsat import Schedule, ScheduleSpec, SolverParams, SpanSpec, Window, solve
+from nshtn.schedule.dispatch import dispatch
 from nshtn.seeding import Streams
 from nshtn.sim.engine import Engine, EpisodeResult, Fixed
 from nshtn.sim.faults import FaultModel
@@ -74,6 +76,8 @@ class ApronScheduler:
     seed: int
     model: ApronModel = field(init=False)
     waived: set[str] = field(default_factory=set)  # flights past their off-block deadline (C10): failed
+    calls: int = 0  # schedules built (the engine's and the validator's)
+    cpu_s: float = 0.0  # time spent building them (volatile)
     _plan_edges: dict[int, tuple[tuple[int, int, int], ...]] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -251,13 +255,20 @@ class ApronScheduler:
     def build(
         self, p: PartialOrderPlan, actions: Mapping[int, GroundAction], belief: State, fixed: Fixed
     ) -> tuple[ScheduleSpec, Schedule]:
+        t0 = time.perf_counter()
         spec = self.spec(p, actions, belief, fixed)
-        params = SolverParams(
-            seed=self.seed,
-            deterministic_time=self.cfg.sim.schedule.deterministic_time,
-            max_wall_s=self.cfg.sim.schedule.max_wall_s,
-        )
-        schedule = solve(spec, self.travel, params)
+        method = self.cfg.sim.schedule.method
+        if method == "cpsat":
+            params = SolverParams(
+                seed=self.seed,
+                deterministic_time=self.cfg.sim.schedule.deterministic_time,
+                max_wall_s=self.cfg.sim.schedule.max_wall_s,
+            )
+            schedule = solve(spec, self.travel, params)
+        else:  # a greedy dispatch baseline (throughput comparison)
+            schedule = dispatch(spec, self.travel, method)
+        self.calls += 1
+        self.cpu_s += time.perf_counter() - t0
         if schedule.ok and schedule.deadline_misses:
             # the best schedule still misses an off-block deadline (C10): hand over to the repair loop
             missed = sorted(
@@ -406,6 +417,8 @@ class ApronEpisode:
     trace: EpisodeTrace
     target: str | None = None
     initial_gaps: tuple[str, ...] = ()
+    schedule_calls: int = 0
+    schedule_cpu_s: float = 0.0  # volatile
 
     def metrics(self) -> dict[str, Any]:
         """Off-block delay, TSAT compliance, A-CDM republishing and repairs."""
@@ -423,17 +436,32 @@ class ApronEpisode:
                 compliant += v.tsat - c9.tsat_before_s <= res.started[req] <= v.tsat + c9.tsat_after_s
             updated += ("tsat", v.id) in res.published
         departures = sum(v.outbound for v in inst.visits)
-        departed = sum(
-            1
+        gone = {
+            v.id
             for v in inst.visits
             if v.outbound and ("pushback", v.id) in steps and steps[("pushback", v.id)] in res.started
-        )
+        }
+        departed = len(gone)
+        offblocks = [
+            res.started[steps[("pushback", v.id)]]
+            for v in inst.visits
+            if v.outbound and ("pushback", v.id) in steps and steps[("pushback", v.id)] in res.started
+        ]
+        failed = {v for r in res.repairs if r.get("outcome") == "deadline_waived" for v in r["owners"]}
         return {
             "status": res.status,
             "departures": departures,
             "departed": departed,
             "offblock_delay_median_s": float(np.median(delays)) if delays else 0.0,
             "offblock_delay_max_s": max(delays, default=0),
+            "offblock_delay_mean_s": float(np.mean(delays)) if delays else 0.0,
+            # pushed back and not failed at the off-block deadline (C10)
+            "departed_in_time": len(gone - failed),
+            "on_time_share": sum(d <= 900 for d in delays) / max(1, departures),
+            # last off-block from the start of the bank (truncated if the episode stopped)
+            "last_offblock_s": (max(offblocks) - inst.start_s) if offblocks else 0,
+            "schedule_calls": self.schedule_calls,
+            "schedule_cpu_s": round(self.schedule_cpu_s, 3),
             "late_15min_share": sum(d > 900 for d in delays) / max(1, len(delays)),
             "tsat_original_compliance": compliant / max(1, departures),
             "tsat_updates": updated,
@@ -550,4 +578,15 @@ def run_episode(
         repair_cfg = dataclasses.replace(repair_cfg, **repair_overrides)
     controller = RepairController(domain, engine, adapter, repair_cfg, proposer, on_gap)
     result = controller.run()
-    return ApronEpisode(cfg, instance, planned.plan, result, trace, target.id if target else None, gaps)
+    scheduler = engine.scheduler
+    return ApronEpisode(
+        cfg,
+        instance,
+        planned.plan,
+        result,
+        trace,
+        target.id if target else None,
+        gaps,
+        schedule_calls=getattr(scheduler, "calls", 0),
+        schedule_cpu_s=getattr(scheduler, "cpu_s", 0.0),
+    )

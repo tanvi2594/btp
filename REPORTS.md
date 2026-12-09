@@ -470,3 +470,25 @@ Tests: **257 pass** (192 unit and property, 65 integration; `ruff` and `mypy` cl
 - H2 shadow verdicts: 342/408 (84%) unchecked proposals would have been rejected; repair-step failures {'rule/dispatch': 37, 'precondition/lookahead': 187}.
 - Throughput: v3 symbolic +4.9 aircraft per bank vs static, +4.0 vs replanning; no delay difference where both complete.
 - T2 is the exception: replanning 14/20, v3 9/20 (two aircraft conflict over a unit).
+
+## Throughput against other schedulers (10 Dec 2026)
+
+Raised at the end-term evaluation: report basic metrics such as throughput for the planner against other ways of scheduling the same problem. Two greedy dispatchers (`nshtn.schedule.dispatch`) read the same `ScheduleSpec` as CP-SAT and replace it everywhere (engine, repair loop, validator check 8): **first come, first served** (the step that can start earliest goes next; a unit request takes the free compatible unit that arrives first) and **the planner's units, as early as possible**. Both wait for an exclusion window whose end depends on the other, and grant two units of one kind that an aircraft must hold together jointly; without that look-ahead they deadlock on every bank. Every dispatcher schedule passes `dispatch.check` (edges, releases, unit overlap and travel, interleaving spans, exclusions). The complete CPU system (learned methods + RL-1) ran under each scheduler on T0 and T1-T10, seeds 20-39 (`tp_*` arms of `scripts/m8.py`; 660 episodes, no errors; `scripts/throughput_analyse.py` → `runs/m8/throughput_sched.json`).
+
+| Banks | Scheduler | Completed | Departures out | Within 15 min of target | Failed at C10 | Scheduling time per bank (median) |
+|---|---|---|---|---|---|---|
+| T0 (20) | CP-SAT | 16 | 215/231 (93%) | 123/231 (53%) | 9 | 77 s |
+| T0 (20) | first come, first served | 7 | 167/231 (72%) | 94/231 (41%) | 25 | 2.9 s |
+| T0 (20) | planner's units | 5 | 110/231 (48%) | 61/231 (26%) | 26 | 2.4 s |
+| T1-T10 (200) | CP-SAT | 108 (54%) | 1712/2310 (74%) | 957/2310 (41%) | 125 | 81 s |
+| T1-T10 (200) | first come, first served | 56 (28%) | 1284/2310 (56%) | 677/2310 (29%) | 265 | 3.3 s |
+| T1-T10 (200) | planner's units | 21 (10%) | 603/2310 (26%) | 333/2310 (14%) | 286 | 2.3 s |
+
+- Paired, T1-T10: CP-SAT vs FCFS completion 58/6, Holm p = 5.4 × 10⁻¹¹; +2.14 departures per bank, Holm p = 1.8 × 10⁻⁹. vs planner's units 90/3, p = 1.9 × 10⁻²²; +5.54 per bank, p = 2.3 × 10⁻²³.
+- Paired, T0: vs FCFS 9/0, p = 0.0078; +2.40 per bank, p = 0.0078. vs planner's units 11/0, p = 0.0029; +5.25, p = 0.00049.
+- Where both complete (T1-T10, 50 banks), mean off-block delay 2.9 min lower under CP-SAT (Wilcoxon p = 7.6 × 10⁻⁸); last off-block 1.5 min earlier (p = 0.014).
+- Stops: the greedy schedulers fail more flights at C10 and end more banks with no admissible repair (65 and 86 vs 39); the planner's units stop on a circular wait in 45 disrupted and 4 T0 banks.
+- CP-SAT is 88% of the episode's time (median 103 s wall per disrupted episode vs 12.6 s for FCFS).
+- Determinism: the CP-SAT arm reran M8's complete system; all 200 disrupted episodes have M8's outcome, 197 the identical trace (the other three: a wall-clock-capped search or solve).
+- M8 robustness: counting completions with a C10-failed flight as failures (6 of the complete system's 108, 6 of v3's 88, 1 of static's 17, 2 of replanning's 31) changes no conclusion (v3 82 vs static 16 vs replanning 29; p = 2.7 × 10⁻²⁰ and 1.7 × 10⁻¹²).
+- Note: the `departed_in_time` field in the `tp_*` rows subtracts waived flights that never left (it can be negative); it was fixed after the run and is not used. The analysis reports C10 failures instead.
