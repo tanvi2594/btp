@@ -968,6 +968,72 @@ def fig_sched_throughput() -> None:
     save(fig, "sched_throughput")
 
 
+PLANNER_LABEL = {
+    "astar/goal_count": "A* (goal count)",
+    "gbfs/goal_count": "GBFS (goal count)",
+    "gbfs/hadd": "GBFS (h_add)",
+}
+
+
+def fig_planners() -> None:
+    """Left: one aircraft, goals reached by the first n actions of the HTN plan; time each
+    classical planner needs (median of 5 seeds, unsolved at the limit). Right: gaps repaired."""
+    path = RUNS / "planners" / "summary.json"
+    if not path.exists():
+        return
+    res = json.loads(path.read_text(encoding="utf-8"))
+    if "prefix" not in res or "repair" not in res:
+        return
+    fig, (ax, bx) = plt.subplots(1, 2, figsize=(7.4, 3.0), gridspec_kw={"width_ratios": [1.25, 1]})
+    pre = res["prefix"]
+    limit = 120.0
+    for k, m in enumerate(PLANNER_LABEL):
+        pts = sorted((v["prefix"], v["wall_s_median"], v["solved"], v["n"]) for v in pre.values() if v["method"] == m)
+        xs = [p[0] for p in pts]
+        ys = [max(p[1], 0.01) for p in pts]
+        ax.plot(xs, ys, color=SERIES[k], lw=2, label=PLANNER_LABEL[m], zorder=3)
+        for x, y, solved, n in pts:
+            full = solved == n
+            ax.plot(x, max(y, 0.01), "o", ms=6, color=SERIES[k] if full else "white", mec=SERIES[k], mew=1.6, zorder=4)
+    htn = res["htn_full_one_tail"]
+    ax.axhline(htn["wall_s_max"], color=INK2, lw=1.2, ls="--", zorder=2)
+    ax.text(
+        15,
+        htn["wall_s_max"] * 0.7,
+        f"HTN planner, the whole turnaround\n({htn['length_min']}-{htn['length_max']} actions): under {htn['wall_s_max']:.2f} s",
+        fontsize=6.8,
+        color=INK2,
+        va="top",
+    )
+    ax.axhline(limit, color=BASE, lw=1, zorder=1)
+    ax.text(4, limit * 0.6, "time limit (120 s)", fontsize=6.8, color=MUTED)
+    ax.set_yscale("log")
+    ax.set_ylim(0.01, 400)
+    ax.set_xlabel("goal: the facts changed by the first n actions of the HTN plan")
+    ax.set_ylabel("time to plan (s, median of 5)")
+    ax.set_title("One aircraft, growing goals", fontsize=9)
+    style(ax, "y")
+    ax.legend(frameon=False, fontsize=7, loc="center right")
+    rep = res["repair"]
+    names = ["search", "rl", *PLANNER_LABEL]
+    labels = ["ours: bounded search (rung 4)", "ours: RL-1 policy (rung 5)", *PLANNER_LABEL.values()]
+    colors = [SERIES[6], SERIES[6], *SERIES[:3]]
+    vals = [rep[n]["admitted"] for n in names]
+    ys = range(len(names))
+    bx.barh(ys, vals, color=colors, height=0.62, edgecolor="white")
+    for y, v, n in zip(ys, vals, names, strict=True):
+        note = " (relaxed task not grounded in 30 s)" if n == "gbfs/hadd" and v == 0 else ""
+        bx.text(v + 0.6, y, f"{v}{note}", va="center", fontsize=7, color=INK2)
+    bx.set_yticks(list(ys), labels, fontsize=7)
+    bx.invert_yaxis()
+    bx.set_xlim(0, rep["gaps"] * 1.12)
+    bx.set_xlabel(f"gaps repaired, of {rep['gaps']} (validator admitted)")
+    bx.set_title("Repairing the held-out gaps", fontsize=9)
+    style(bx, "x")
+    fig.tight_layout()
+    save(fig, "planners")
+
+
 def main() -> None:
     for f in (
         fig_timeline,
@@ -993,6 +1059,7 @@ def main() -> None:
         fig_lofo,
         fig_v4,
         fig_sched_throughput,
+        fig_planners,
     ):
         try:
             f()

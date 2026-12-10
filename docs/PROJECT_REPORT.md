@@ -30,6 +30,7 @@
   - The complete system (learned recipes, then search, then the LLM with retrieval) completed 43 of 50 test mornings and needed the LLM for only 2 of 50 problems.
 - **Fair comparison (§7b).** On 200 disrupted mornings never used before, the repair system got 74% of the scheduled flights out, against 17% with no recovery and 25% when the whole morning was replanned with the existing recipes; it completed 54% of the mornings in full, against 8% and 16%. Without the validator, the same fix-suggesting policy completed fewer mornings, and 84% of its unchecked suggestions were wrong.
 - **Other ways of scheduling (§7b).** With the same plan, repair loop and validator, the optimising scheduler (CP-SAT) got 74% of the scheduled flights out on the disrupted mornings, against 56% for first come, first served and 26% for keeping the planner's own vehicle choices; even on undisturbed mornings it got 93% out against 72% and 48%. It needs about 25 times as much computing time (81 s against 3 s per morning).
+- **Other planners (§7b).** Standard search planners that do not use our recipes (A* and greedy best-first search, the usual alternative to recipe-based planning) were given the same airport and the same goals. Our planner planned every morning, up to 717 steps, in about a second; the search planners did not finish even a single aircraft in five minutes. When a disruption broke the plan, they fixed 9 of 48 problems, against 36 for our focused search and 45 for our learning policy.
 - **Unseen disruption types (§7b). The learning policy, trained without one kind of disruption, still fixed 33 of 48 problems of that kind (45 when it had seen it), about as many as plain search; it fixed none of the problems that need a procedure no other disruption uses. That is where the LLM's general knowledge is still needed.
 - **A second domain (§7b).** In a warehouse with four new kinds of disruption, the same repair loop, unchanged, completed all 120 disrupted runs; replanning everything completed 30 (only where an encoded alternative existed), and without the validator, every run of one family shipped orders without labels, which its rules forbid.
 
@@ -279,6 +280,19 @@ Everything learned comes from the training mornings (seeds 5-19); everything is 
 - **Check.** The optimiser run repeated the fair-comparison run of the complete system: all 200 disrupted mornings ended the same way (108 completed).
 - **Limits.** Both simple schedulers were written by us; a smarter rule (serving aircraft in order of their departure times) would narrow the gap.
 
+**Other planners.** Our planner builds the morning's plan from recipes (methods) that encode how a turnaround is done. The usual alternative is a search planner that knows only the individual actions and searches for an order that reaches the goal. We wrote three of these, A* and greedy best-first search with two standard ways of estimating the distance to the goal, gave them the same airport model and rules, and ran two tests.
+
+| Test | Our system | A* | Greedy best-first (goal count) | Greedy best-first (h_add) |
+|---|---|---|---|---|
+| Plan a whole morning from scratch (20 mornings, 1 to 15 aircraft, 5 minutes each) | all 20, in 0.05-1.1 s | none | none | none |
+| Plan one aircraft's first 16 steps / 20 steps / 32 steps (5 aircraft each, 2 minutes) | the whole turnaround (39-96 steps) in under 0.09 s | 5 / 3 / 0 | 5 / 5 / 0 | 5 / 3 / 0 |
+| Fix a broken plan (48 problems on the test mornings, 30 s each) | 36 by focused search, 45 by the learning policy | 9 | 9 | 0 |
+
+- **Why the recipes matter.** At each step about 60 actions are possible for one aircraft (about 240 for a whole morning): move any free vehicle, open any door, start any service that is ready. Without recipes the search has to discover the order of 40-100 steps among those choices. It managed up to about 20 steps; beyond that its time exploded. Our planner hardly searches at all, because the recipes say what comes next.
+- **Why focus matters for repairs.** Our search looks only at actions that can matter for the broken task and at the aircraft involved, so it needs a handful of steps; the search planners look at every action of every aircraft and ran out of time. They found nothing our search did not (p = 1.5 × 10⁻⁸).
+- **Why the validator matters.** In the spare-aircraft problems (T6) the search planners did reach the goal, but every one of their fixes broke the rest of the morning's plan. Only the validator caught this.
+- **Limits.** The search planners were written by us in Python; a mature planner such as Fast Downward would go further, but it needs the airport rewritten in its own language (PDDL).
+
 **Unseen disruption types (v3.2).** The small learning policy was trained eight times, each time without one of the eight disruption types, and tested on the type it had not seen.
 
 | | Fixed at the first try | Fixed within 8 tries (of 48) |
@@ -321,6 +335,7 @@ Everything learned comes from the training mornings (seeds 5-19); everything is 
 - The warehouse (v4) shows the core transfers, but not that memory learned on the airport helps the warehouse (H8).
 - Three of the twenty generated mornings cannot be flown even undisturbed; the generator needs a feasibility filter.
 - The schedulers compared with CP-SAT are simple rules written by us, not a commercial ground-handling system or the best rule an operator could use.
+- The search planners compared with our planner are our own Python versions with two standard heuristics; Fast Downward or another recipe-based (HTN) planner was not run, because each needs the airport rewritten in its own language.
 - A morning counts as completed when every departure pushed back, even if one left after its one-hour deadline (a few per approach); counting those as failures changes no conclusion.
 
 ## 9. What comes next
@@ -345,6 +360,7 @@ export GROQ_API_KEY=...                         # never commit it; or put it in 
 uv run python scripts/apron_families.py --proposer llm --seeds 5        # live LLM run
 uv run python scripts/m8.py run --workers 9 && uv run python scripts/m8_analyse.py   # paired campaign
 uv run python scripts/m8.py run --workers 12 --arms tp_cpsat tp_fcfs tp_planner && uv run python scripts/throughput_analyse.py   # other schedulers
+uv run python scripts/planner_compare.py plan && uv run python scripts/planner_compare.py prefix && uv run python scripts/planner_compare.py repair && uv run python scripts/planner_compare.py analyse   # other planners
 uv run python scripts/rl.py lofo                # unseen families
 uv run python scripts/warehouse_v4.py           # second domain
 python scripts/build_report.py                  # this PDF

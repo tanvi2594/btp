@@ -54,6 +54,10 @@ uv run python scripts/m8.py run --workers 9
 uv run python scripts/m8_analyse.py                 # runs/m8/analysis.{json,md}
 uv run python scripts/m8.py run --workers 12 --arms tp_cpsat tp_fcfs tp_planner   # scheduler comparison
 uv run python scripts/throughput_analyse.py         # runs/m8/throughput_sched.json
+uv run python scripts/planner_compare.py plan      # other planners: a bank from scratch (A*, GBFS vs HTN)
+uv run python scripts/planner_compare.py prefix    # one aircraft, growing goals
+uv run python scripts/planner_compare.py repair    # the 48 held-out gaps
+uv run python scripts/planner_compare.py analyse   # runs/planners/summary.json
 
 # v3.2: RL-1 trained without the family it is tested on; v4: the warehouse families W1-W4
 uv run python scripts/rl.py lofo

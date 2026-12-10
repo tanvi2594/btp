@@ -492,3 +492,34 @@ Raised at the end-term evaluation: report basic metrics such as throughput for t
 - Determinism: the CP-SAT arm reran M8's complete system; all 200 disrupted episodes have M8's outcome, 197 the identical trace (the other three: a wall-clock-capped search or solve).
 - M8 robustness: counting completions with a C10-failed flight as failures (6 of the complete system's 108, 6 of v3's 88, 1 of static's 17, 2 of replanning's 31) changes no conclusion (v3 82 vs static 16 vs replanning 29; p = 2.7 × 10⁻²⁰ and 1.7 × 10⁻¹²).
 - Note: the `departed_in_time` field in the `tp_*` rows subtracts waived flights that never left (it can be negative); it was fixed after the run and is not used. The analysis reports C10 failures instead.
+
+## Other planners: HTN and the repair ladder against classical search (10 Dec 2026)
+
+Raised by the supervisor: compare the planner with other planners, for example A*, and show why ours is better. Three classical baselines (`nshtn.baselines.statespace`) search the domain's own actions with the same successor generator and non-temporal rule guards, but no methods, no relevance pruning, no focus and no symmetry: **A\*** and **GBFS** with the goal-count heuristic, and **GBFS with h_add** (HSP's additive heuristic on the delete relaxation). `scripts/planner_compare.py` runs three tests; results in `runs/planners/` (summary.json).
+
+**A bank from scratch** (seeds 0-4; goal: every task goal the HTN plan achieves and keeps, every pending fact cleared, every unit released; 5 min per bank):
+
+| Tails | Visits | HTN plan | HTN time | A* (goal count) | GBFS (goal count) | GBFS (h_add) |
+|---|---|---|---|---|---|---|
+| 1 | 1-2 | 39-96 actions | 0.05-0.10 s | 0/5 (12 of 20 goals unmet) | 0/5 (10 of 20) | 0/5 (8 of 20) |
+| 2 | 2-3 | 61-137 | 0.07-0.17 s | 0/5 (26 of 37) | 0/5 (20 of 37) | 0/5 (28 of 37) |
+| 4 | 4-5 | 144-213 | 0.15-0.23 s | 0/5 (52 of 71) | 0/5 (38 of 71) | 0/5 (60 of 71) |
+| 15 | 15-19 | 603-717 | 0.84-1.12 s | 0/5 (169 of 239) | 0/5 (167 of 239) | 0/5 (relaxed task not grounded in 8-21 min) |
+
+Every HTN plan was checked to execute from the start state and reach the goal. Branching factor along the HTN plan: median 57-92 applicable actions per state for one tail, about 240 on the full bank.
+
+**One aircraft, growing goals** (goal = facts changed by the first n HTN actions; solved of 5, 2 min): n = 16: 5/5/5 (A*, GBFS, GBFS-h_add; at most 0.4 s with goal count); n = 20: 3/5/3; n = 24: 2/4/3; n = 32 and 40: 0/0/0. Every plan found was valid. The HTN planner plans the whole turnaround (39-96 actions) in under 0.09 s.
+
+**The 48 held-out gaps** (RL-1 test seeds 0-4, live, 4 actions, 30 s per baseline, up to 5 solutions each judged by the full validator):
+
+| Proposer | Admitted | 95% CI | T5+T6 | Median time | vs bounded search |
+|---|---|---|---|---|---|
+| Bounded search (rung 4) | 36 | 61-85% | 0/10 | 3.8 s | - |
+| RL-1 (SFT + GRPO) | 45 | 83-98% | 10/10 | 2.4 s | 10 / 1, p = 0.012 |
+| A* (goal count) | 9 | 10-32% | 0/10 | 30.1 s | 0 / 27, p = 1.5 × 10⁻⁸ |
+| GBFS (goal count) | 9 | 10-32% | 0/10 | 30.1 s | 0 / 27, p = 1.5 × 10⁻⁸ |
+| GBFS (h_add) | 0 | 0-7% | 0/10 | 32.1 s | 0 / 36, p = 2.9 × 10⁻¹¹ |
+
+- A*/GBFS repaired only T4 and T7 gaps. At all five T6 gaps they reached the gap goal 4-5 ways and every repair was rejected by check 10 (breaks the rest of the plan), as were bounded search's. GBFS-h_add could not ground its relaxed task on a whole bank within 30 s (the first run, without a time limit on grounding, took 9-18 min per gap and was stopped).
+- RL-1 admitted 45 here against 46 in the RL-1 evaluation: the samples after the greedy proposal are random.
+- Limits: the baselines are this study's own Python code; Fast Downward (h_FF, landmarks) would need a PDDL export. Several 5-minute plan runs overran to 7-20 minutes on the loaded machine (h_add grounding is checked between schemas).

@@ -65,3 +65,7 @@ wilson1927: 'E. B. Wilson, "Probable inference, the law of succession, and stati
 mcnemar1947: 'Q. McNemar, "Note on the sampling error of the difference between correlated proportions or percentages," Psychometrika, vol. 12, no. 2, pp. 153-157, 1947.'
 holm1979: 'S. Holm, "A simple sequentially rejective multiple test procedure," Scandinavian J. Statistics, vol. 6, no. 2, pp. 65-70, 1979.'
 wilcoxon1945: 'F. Wilcoxon, "Individual comparisons by ranking methods," Biometrics Bulletin, vol. 1, no. 6, pp. 80-83, 1945.'
+hart1968astar: 'P. E. Hart, N. J. Nilsson, and B. Raphael, "A formal basis for the heuristic determination of minimum cost paths," IEEE Trans. Systems Science and Cybernetics, vol. 4, no. 2, pp. 100-107, 1968.'
+bonet2001hsp: 'B. Bonet and H. Geffner, "Planning as heuristic search," Artificial Intelligence, vol. 129, no. 1-2, pp. 5-33, 2001.'
+helmert2006fd: 'M. Helmert, "The Fast Downward planning system," J. Artificial Intelligence Research, vol. 26, pp. 191-246, 2006.'
+knuth1977: 'D. E. Knuth, "A generalization of Dijkstra''s algorithm," Information Processing Letters, vol. 6, no. 1, pp. 1-5, 1977.'
