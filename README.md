@@ -58,6 +58,7 @@ uv run python scripts/planner_compare.py plan      # other planners: a bank from
 uv run python scripts/planner_compare.py prefix    # one aircraft, growing goals
 uv run python scripts/planner_compare.py repair    # the 48 held-out gaps
 uv run python scripts/planner_compare.py analyse   # runs/planners/summary.json
+python scripts/build_paper.py                      # journal paper draft: docs/paper (PDF preview + Springer LaTeX)
 
 # v3.2: RL-1 trained without the family it is tested on; v4: the warehouse families W1-W4
 uv run python scripts/rl.py lofo

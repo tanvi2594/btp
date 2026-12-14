@@ -1,0 +1,59 @@
+# Front matter of the journal paper (Applied Intelligence, Springer Nature template sn-jnl).
+# Bracketed items are for the authors to complete or confirm before submission.
+title: "Language models as a certified last resort: validated local repair of hierarchical plans during airport turnaround operations"
+short_title: "Certified last-resort repair of HTN plans"
+authors:
+  - first: Suhani
+    last: Bansal
+    email: "[email]"
+    affil: 1
+  - first: Tanvi
+    last: Nagar
+    email: "[email]"
+    affil: 1
+  - first: Shaurya
+    last: Shriyam
+    email: "[email]"
+    affil: 1
+    corresponding: true
+author_note: "[Authors: confirm the order of authors and the corresponding author, and add e-mail addresses.]"
+affiliations:
+  1:
+    orgdiv: "Department of Mechanical Engineering"
+    orgname: "Indian Institute of Technology Delhi"
+    city: "New Delhi"
+    postcode: "110016"
+    country: "India"
+abstract: >-
+  Hierarchical task network (HTN) planners encode expert procedures as methods, but they have no answer
+  when execution produces a situation that no method covers. Large language models (LLMs) know many
+  workarounds, yet they plan unreliably and cannot check their own output. We present a repair architecture
+  in which such a gap is filled by a local repair of one to four actions, admitted only by an ordered
+  ten-check validator that protects completed work and checks the task's goal, the schedule's deadlines, the
+  procedures in force and the rest of the plan. Proposers are tried in order of cost (encoded methods,
+  methods compiled from admitted repairs, rescheduling, focused bounded search), and an LLM is consulted
+  only with a certificate that these failed. Its verdicts also train a compact repair
+  policy (behaviour cloning, DPO, GRPO) that replaces the LLM on recurring gaps. On a calibrated
+  airport-turnaround domain with ten disruption families, a paired
+  campaign on 200 fresh episodes completed 44% with symbolic local repair, against 8% for static
+  execution and 16% for full replanning, and 54% with the learned policy, which got 74% of the scheduled
+  departures out against 17% without recovery. Without validation the same policy completed 42%, and 84% of
+  its unchecked proposals would have been rejected. A quarter of the gaps reached the LLM, and 4% once
+  learned methods were installed; no admitted repair broke a rule. Classical A* and greedy best-first
+  planners planned no bank and repaired 9 of 48 gaps, against 36 to 45 for our proposers.
+keywords:
+  - Hierarchical task network planning
+  - Plan repair
+  - Large language models
+  - Neuro-symbolic systems
+  - Learning from verifier feedback
+  - Airport turnaround
+acknowledgements: "[Authors: acknowledgements, if any.]"
+declarations:
+  Funding: "[Authors: state the funding, or that no funding was received.]"
+  Competing interests: "The authors declare no competing interests. [Authors: confirm.]"
+  Ethics approval and consent to participate: "Not applicable: the study uses simulated operations only and involves no human participants or personal data."
+  Data availability: "Every number in the paper is produced from seeded simulations whose configuration, raw results (runs/) and analysis scripts are included with the code. [Authors: give the repository or archive DOI.]"
+  Code availability: "The implementation (Python 3.11; OR-Tools CP-SAT, SimPy, NumPy) is available at [Authors: repository URL or DOI]."
+  Author contributions: "[Authors: describe each author's contribution, e.g. in CRediT terms.]"
+  Use of AI tools: "[Authors: Springer Nature asks that the use of large language models in preparing a manuscript be documented. State here which AI assistants were used to write code, run experiments or draft text, and how their output was checked.]"

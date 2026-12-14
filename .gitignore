@@ -10,6 +10,8 @@ build/
 *.egg-info/
 runs/
 docs/report/final_report_body.pdf
+docs/paper/preview/
+docs/paper/I16_paper_latex.zip
 
 # secrets: never commit
 .env
