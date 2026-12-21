@@ -56,7 +56,7 @@ class RepairSite(Protocol):
 class LadderConfig:
     k_max: int = 4
     closure_depth: int = 4
-    search: SearchConfig = field(default_factory=lambda: SearchConfig(node_budget=5_000, wall_s=5.0))
+    search: SearchConfig = field(default_factory=lambda: SearchConfig(node_budget=5_000))
     validate_per_rung: int = 5  # search solutions validated before rung 4 gives up
     attempts_per_level: int = 4
     levels: int = 3

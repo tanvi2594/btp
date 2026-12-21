@@ -1028,7 +1028,7 @@ def fig_planners() -> None:
     bx.invert_yaxis()
     bx.set_xlim(0, rep["gaps"] * 1.12)
     bx.set_xlabel(f"gaps repaired, of {rep['gaps']} (validator admitted)")
-    bx.set_title("Repairing the held-out gaps", fontsize=9)
+    bx.set_title(f"Repairing the {rep['gaps']} development gaps", fontsize=9)
     style(bx, "x")
     fig.tight_layout()
     save(fig, "planners")

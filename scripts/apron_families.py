@@ -26,11 +26,13 @@ from nshtn.domains.apron.domain import build_domain
 from nshtn.domains.apron.families import bind_trap
 from nshtn.domains.apron.simulation import ApronAdapter, run_episode
 from nshtn.families import FamilySpec, load_family
-from nshtn.llm.client import load_llm_settings
+from nshtn.llm.cache import CachedClient
+from nshtn.llm.client import OpenAICompatibleClient, load_llm_settings
 from nshtn.llm.rag import RagSettings
-from nshtn.paths import domain_config_dir
+from nshtn.paths import config_dir, domain_config_dir
 from nshtn.repair.compiler import install
 from nshtn.repair.proposal import Proposal
+from nshtn.repair.proposers.chathtn import ChatHTNFiller
 from nshtn.repair.proposers.llm import LLMProposer
 from nshtn.repair.proposers.search import ReferenceProposer, SearchProposer
 from nshtn.repair.recorder import CaseRecorder
@@ -52,6 +54,12 @@ def _setup() -> tuple[ApronConfig, Domain]:
 
 
 RAG_PATHS = {"memory": "runs/memory/cases.jsonl", "procedures": "configs/domains/apron/v0/procedures.yaml"}
+
+
+def rag_path(kind: str, opts: dict[str, Any]) -> str | None:
+    if kind not in opts.get("rag", []):
+        return None
+    return opts.get("memory") or RAG_PATHS[kind] if kind == "memory" else RAG_PATHS[kind]
 
 
 def _learned(path: str) -> Domain:
@@ -77,8 +85,15 @@ def run_one(
 ) -> dict[str, Any]:
     opts = opts or {}
     cfg, domain = _setup()
+    changed: dict[str, Any] = {}
     if opts.get("schedule"):  # a greedy dispatch baseline in place of CP-SAT (throughput comparison)
-        schedule = cfg.sim.schedule.model_copy(update={"method": opts["schedule"]})
+        changed["method"] = opts["schedule"]
+    if opts.get("solve_limit"):  # CP-SAT with another deterministic time limit
+        changed["deterministic_time"] = opts["solve_limit"]
+    if opts.get("store"):  # reuse schedules of identical problems (campaigns)
+        changed["store"] = opts["store"]
+    if changed:
+        schedule = cfg.sim.schedule.model_copy(update=changed)
         cfg = cfg.model_copy(update={"sim": cfg.sim.model_copy(update={"schedule": schedule})})
     if opts.get("learned"):
         domain = _learned(opts["learned"])
@@ -91,7 +106,7 @@ def run_one(
     if proposer_name == "reference":
         proposer = ReferenceProposer(settings.reference_search(), ApronAdapter.symmetric_types)
     elif proposer_name == "llm":
-        llm = load_llm_settings()
+        llm = load_llm_settings(config_dir() / opts["llm_config"] if opts.get("llm_config") else None)
         if model:
             llm = llm.model_copy(update={"model": model})
         rag = {p: True for p in opts.get("rag", [])}
@@ -100,21 +115,26 @@ def run_one(
                 update={
                     "rag": RagSettings(
                         rerank=rag.get("rerank", False),
-                        memory=RAG_PATHS["memory"] if rag.get("memory") else None,
-                        procedures=RAG_PATHS["procedures"] if rag.get("procedures") else None,
+                        memory=rag_path("memory", opts),
+                        procedures=rag_path("procedures", opts),
                     )
                 }
             )
-        log_dir = Path(opts.get("log_dir") or llm.log_dir)
-        proposer = LLMProposer(llm, log_path=log_dir / f"{family_id}-{seed}.jsonl")
+        log_path = Path(opts.get("log_dir") or llm.log_dir) / f"{family_id}-{seed}.jsonl"
+        client: CachedClient | None = None
+        if llm.cache_dir:  # opts replay: answer from the cache only, never the network
+            make = None if opts.get("replay") else (lambda: OpenAICompatibleClient(llm, log_path))
+            client = CachedClient(llm, Path(llm.cache_dir), make)
+        kind = ChatHTNFiller if opts.get("mode") == "chathtn" else LLMProposer
+        proposer = kind(llm, client=client, log_path=log_path)
     elif proposer_name == "rl":
         weights = opts["weights"]
         policy = LinearPolicy() if weights == "uniform" else LinearPolicy.load(Path(weights))
         proposer = RLProposer(policy, domain, seed=seed)
     elif proposer_name == "search_budget":  # H5: search over the whole library at the LLM's time budget
-        budget = opts.get("search_budget") or {"node_budget": 20000, "wall_s": 30.0}
+        budget = opts.get("search_budget") or {"node_budget": 20000}
         proposer = SearchProposer(
-            SearchConfig(max_len=settings.k_max, node_budget=budget["node_budget"], wall_s=budget["wall_s"]),
+            SearchConfig(max_len=settings.k_max, node_budget=budget["node_budget"]),
             ApronAdapter.symmetric_types,
             library=True,
         )
@@ -150,7 +170,11 @@ def run_one(
 
     t0 = time.perf_counter()
     try:
-        overrides = {k: opts[k] for k in ("mode", "naive", "node_budget") if opts.get(k)}
+        overrides = {
+            k: opts[k]
+            for k in ("mode", "naive", "node_budget", "joint", "late", "fallback_replan")
+            if opts.get(k) is not None
+        }
         ep = run_episode(
             cfg,
             seed,
@@ -184,7 +208,17 @@ def run_one(
             }
             | {
                 k: r[k]
-                for k in ("churn", "remaining", "gated", "shadow", "repair_step_failed", "repair_step_stage", "owners")
+                for k in (
+                    "churn",
+                    "remaining",
+                    "gated",
+                    "shadow",
+                    "repair_step_failed",
+                    "repair_step_stage",
+                    "owners",
+                    "replanned",
+                    "shadow_fills",
+                )
                 if k in r
             }
             for r in res.repairs
@@ -203,6 +237,8 @@ def run_one(
         "traps": traps,
         "metrics": ep.metrics(),
         "trace_hash": ep.trace.trace_hash(),
+        "schedule_cpu_s": round(ep.schedule_cpu_s, 1),
+        "schedule_calls": ep.schedule_calls,
         "wall_s": round(time.perf_counter() - t0, 1),
     }
 

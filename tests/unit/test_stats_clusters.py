@@ -1,0 +1,27 @@
+"""The interval for units that come in clusters (flights of one bank)."""
+
+from __future__ import annotations
+
+import pytest
+
+from nshtn.analysis.stats import cluster_interval, wilson
+
+
+def test_it_is_wider_than_wilson_when_clusters_stand_or_fall_together() -> None:
+    banks = [(12, 12)] * 15 + [(0, 12)] * 5  # whole banks on time or not
+    low, high = cluster_interval(banks)
+    w_low, w_high = wilson(180, 240)
+    assert low < w_low < 0.75 < w_high < high
+    # 20 independent banks carry the information of 20 observations, not of 240
+    b_low, b_high = wilson(15, 20)
+    assert low == pytest.approx(b_low, abs=0.06) and high == pytest.approx(b_high, abs=0.06)
+
+
+def test_it_repeats_exactly_and_ignores_empty_clusters() -> None:
+    banks = [(3, 5), (5, 5), (0, 4), (2, 6)]
+    assert cluster_interval(banks) == cluster_interval([*banks, (0, 0)])
+    assert cluster_interval([]) == (0.0, 1.0)
+
+
+def test_equal_shares_in_every_cluster_leave_no_spread() -> None:
+    assert cluster_interval([(1, 2), (2, 4), (3, 6)]) == (0.5, 0.5)

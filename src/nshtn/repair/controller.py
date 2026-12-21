@@ -31,13 +31,23 @@ from typing import Any, Protocol
 
 from nshtn.core.actions import GroundAction
 from nshtn.core.domain import Domain
-from nshtn.core.planner import FixedRepair, PartialOrderPlan, PlanResult, PlanStep, TaskNetwork, plan
+from nshtn.core.planner import (
+    FixedRepair,
+    MethodAttempt,
+    PartialOrderPlan,
+    PlanFailure,
+    PlanResult,
+    PlanStep,
+    TaskNetwork,
+    plan,
+)
 from nshtn.core.state import State
 from nshtn.core.tasks import TaskInstance
 from nshtn.repair.ladder import Ladder, LadderConfig, LadderOutcome
 from nshtn.repair.monitor import Outcome
 from nshtn.repair.proposal import Rejection
 from nshtn.repair.proposers.base import Proposer
+from nshtn.repair.proposers.chathtn import VERIFIER, ChatHTNFiller
 from nshtn.repair.splice import Splice, assume_routed, splice
 from nshtn.repair.validator import FORMAT_ONLY, CheckFn, GapContext, Validator, ValidatorConfig
 from nshtn.sim.engine import Engine, EpisodeResult, Fixed
@@ -61,6 +71,15 @@ class OwnerAdapter(Protocol):
         """The state as the scheduler would make it for this step: the unit it names is
         free, working and where the step needs it (the scheduler chooses and routes
         units), so the splice check and the lookahead see only changes in the world."""
+        ...
+
+    def vacated(self, state: State, owners: set[str]) -> State:
+        """The state once the others these owners wait for have left (Domain C: the
+        aircraft on their stands), so that waiting is not mistaken for being broken."""
+        ...
+
+    def waits(self, action: GroundAction, state: State) -> bool:
+        """The step fails in this state only until another owner leaves."""
         ...
 
     def committed(self, action: GroundAction, state: State) -> bool:
@@ -88,10 +107,16 @@ class RepairConfig:
     #   static: no recovery; the first failure that needs a new plan stops the episode
     #   replan: full replanning; every failure replans all remaining work with the
     #           encoded library (no local repair, no ladder); if that fails, stop
+    #   chathtn: full replanning whose planner asks a language model to decompose each
+    #           task the library cannot refine, checked by the operator model only
     mode: str = "v3"
     # the "no validation" ablation: the proposer's output passes only a format gate, is
     # spliced in unchecked, and the monitor's lookahead checks physical preconditions only
     naive: bool = False
+    # v3.3, when no repair is admissible at any level, in this order, before a safe stop:
+    joint: bool = True  # joint repair of the aircraft that interact with the gap's owner
+    late: bool = True  # a repair refused only for the off-block deadline: that flight fails, the rest goes on
+    fallback_replan: bool = True  # full replanning of all remaining work with the encoded library
 
 
 class _Site:
@@ -155,7 +180,9 @@ class _Site:
                     and adapter.committed(a, state)
                 ):
                     state = self.domain.apply(state, a)
-        return committed, state
+        # an owner that waits for another to leave is planned as if it had left; the splice
+        # check then places its steps after the other's
+        return committed, adapter.vacated(state, owners)
 
     def _achieved(self, task_id: str) -> bool:
         name, _, rest = task_id.partition("(")
@@ -201,9 +228,10 @@ class _Site:
         return self._splices[key]
 
     def naive_splice(self, task: TaskInstance, actions: Sequence[GroundAction], failed: int | None) -> Splice:
-        """The "no validation" ablation: the repair replaces the gap task's remaining steps
-        (and the step that failed) as given and runs first; the rest of the plan is kept as
-        it was. Nothing is re-checked, so whatever breaks shows up in execution."""
+        """The "no validation" ablation, for an unchecked repair after which the rest of the
+        plan cannot be planned: it replaces the gap task's remaining steps (and the step that
+        failed) as given and runs first; the rest of the plan is kept as it was. Nothing is
+        checked, so whatever breaks shows up in execution."""
         engine, adapter = self.c.engine, self.c.adapter
         paths = {s.index: s.task_path for s in engine.plan.steps}
         drop = {i for i in engine.actions if i not in engine.started and task.id in paths.get(i, ())}
@@ -226,7 +254,7 @@ class _Site:
             dispatch_order=_dispatch_order(engine),
             routed=adapter.routed,
             route=adapter.route,
-            tolerate=lambda a: True,
+            tolerate=lambda a, s: True,
         )
         assert isinstance(spliced, Splice)  # nothing is checked, so nothing can block it
         return spliced
@@ -240,13 +268,86 @@ class _Site:
         goal = self.domain.task_goal(task) if name in self.domain.tasks else frozenset()
         return bool(goal) and state.holds_all(goal)
 
-    def replan_all(self) -> Splice | Rejection:
+    def replan_all(self, fixed: Sequence[FixedRepair] = ()) -> Splice | Rejection:
         """Full replanning (baseline): the planner runs again on the whole problem (the
         bank's top network) from now, with the encoded library, and its plan replaces
         every step not yet started. Work under way is finished as planned (an operator does
         not abandon a fuelling midway, and the library has no method to resume one); work
-        already done is skipped, as in any re-refinement."""
+        already done is skipped, as in any re-refinement. ``fixed``: decompositions given
+        for tasks the library cannot refine (the planning-time gap-filling baseline)."""
         engine, adapter, cfg = self.c.engine, self.c.adapter, self.c.cfg
+        tails, start, network, unstarted = self._bank()
+        result = plan(
+            self.domain,
+            start,
+            network,
+            d_max=cfg.d_max,
+            node_budget=cfg.node_budget,
+            fixed=fixed,
+            skip_satisfied=True,
+            use_learned=False,
+        )
+        if not result.ok or result.plan is None:
+            reason = result.failure.reason if result.failure else "no plan"
+            budget = f" (node budget of {cfg.node_budget} exhausted)" if result.budget_exhausted else ""
+            return Rejection(check_id=10, message=f"full replanning failed: {reason}{budget}")
+        spliced = splice(
+            self.domain,
+            engine.plan,
+            engine.actions,
+            engine.started,
+            set(unstarted) - set(tails),
+            result.plan,
+            self.state,
+            dispatch_order=_dispatch_order(engine),
+            routed=adapter.routed,
+            route=adapter.route,
+            committed=tails,
+            accept=self._orderable,
+        )
+        if isinstance(spliced, Splice):
+            return spliced
+        return Rejection(check_id=10, message=f"the replanned bank cannot be spliced: {spliced.message}")
+
+    def bank_gap(self, fixed: Sequence[FixedRepair] = ()) -> PlanFailure | None:
+        """The first task full replanning cannot achieve, given the decompositions so far:
+        one that no method refines or, if there is none, one whose methods apply but contain
+        a step that the state or a rule forbids (the deepest such failure, also when the
+        search ran out of nodes looking for another way)."""
+        _, start, network, _ = self._bank()
+
+        def located(fills: Sequence[FixedRepair]) -> PlanResult:
+            return plan(
+                self.domain,
+                start,
+                network,
+                d_max=self.c.cfg.d_max,
+                node_budget=self.c.cfg.node_budget,
+                fixed=fills,
+                assume_gaps=True,
+                skip_satisfied=True,
+                use_learned=False,
+            )
+
+        found = located(fixed)
+        filled = {f.task_id for f in fixed}
+        gap = next((g for g in found.gaps if g.task is not None and g.task.id not in filled), None)
+        failed = found.failure
+        if gap is not None or failed is None or failed.task is None:
+            return gap
+        if failed.task.id in filled:
+            return None
+        # the gap is the whole task, so it starts where the task starts, not at the failed step
+        began = located([*fixed, FixedRepair(failed.task.id, (), assume_goal=True)]).reached.get(failed.task.id)
+        if began is None:
+            return None
+        why = f"its step {failed.failed_action} cannot run: {failed.reason}"
+        return replace(failed, state=began, methods_tried=(MethodAttempt("*", "encoded", why),))
+
+    def _bank(self) -> tuple[list[int], State, TaskNetwork, list[int]]:
+        """For full replanning: the steps kept, the state after them, the remaining
+        problem's network, and every unstarted step."""
+        engine, adapter = self.c.engine, self.c.adapter
         unstarted = [i for i in sorted(engine.actions) if i not in engine.started]
         paths = {s.index: s.task_path for s in engine.plan.steps}
         under_way = {paths[j][-1] for j in engine.started if paths.get(j)}
@@ -280,35 +381,7 @@ class _Site:
                 last[o] = max(last.get(o, engine.schedule.start[i]), engine.schedule.start[i])
         pending = {o for i in waiting if (o := adapter.owner_of(engine.actions[i], self.state)) is not None}
         owners = sorted(pending, key=lambda o: (last.get(o, 0), o))
-        result = plan(
-            self.domain,
-            start,
-            adapter.bank_network(start, owners),
-            d_max=cfg.d_max,
-            node_budget=cfg.node_budget,
-            skip_satisfied=True,
-            use_learned=False,
-        )
-        if not result.ok or result.plan is None:
-            reason = result.failure.reason if result.failure else "no plan"
-            budget = f" (node budget of {cfg.node_budget} exhausted)" if result.budget_exhausted else ""
-            return Rejection(check_id=10, message=f"full replanning failed: {reason}{budget}")
-        spliced = splice(
-            self.domain,
-            engine.plan,
-            engine.actions,
-            engine.started,
-            set(unstarted) - set(tails),
-            result.plan,
-            self.state,
-            dispatch_order=_dispatch_order(engine),
-            routed=adapter.routed,
-            route=adapter.route,
-            committed=tails,
-        )
-        if isinstance(spliced, Splice):
-            return spliced
-        return Rejection(check_id=10, message=f"the replanned bank cannot be spliced: {spliced.message}")
+        return tails, start, adapter.bank_network(start, owners), unstarted
 
     def _splice(self, task: TaskInstance, actions: Sequence[GroundAction]) -> Splice | Rejection:
         """Replan the owner (and any owner the repair names) with the repair fixed in
@@ -319,6 +392,11 @@ class _Site:
         owners = {self.owner} | adapter.owners_in(actions, self.state)
         fixed = [FixedRepair(task.id, tuple(actions))] if actions else []
         tolerated: set[str] = set()  # owners broken whatever the repair (their own gap comes later)
+        # A tolerated owner may still not skip a step that only waits for another to leave:
+        # some order should exist. If none does, that step is tolerated too (its own gap
+        # comes later all the same). Each round adds an owner, tolerates one more or gives
+        # up this condition, so the loop ends.
+        may_wait = False
         while True:
             committed, start = self.planning_state(owners, relaxed=True)
             committed, _ = self.planning_state(owners)
@@ -343,19 +421,125 @@ class _Site:
                 routed=adapter.routed,
                 route=adapter.route,
                 committed=committed,
-                tolerate=lambda a: adapter.owner_of(a, self.state) in tolerated,
+                tolerate=lambda a, s, any_step=may_wait: (  # type: ignore[misc]
+                    adapter.owner_of(a, self.state) in tolerated and (any_step or not adapter.waits(a, s))
+                ),
+                accept=self._orderable,
             )
             if isinstance(spliced, Splice):
-                return spliced
+                return replace(spliced, owners=tuple(sorted(owners)))
             more = {o for a in spliced.blocked if (o := adapter.owner_of(a, self.state)) is not None} - owners
             if not more or len(owners) >= self.c.cfg.max_owners:
                 return Rejection(check_id=10, message=f"the remaining plan breaks: {spliced.message}")
-            for o in more:
+            if more <= tolerated:
+                if may_wait:
+                    return Rejection(check_id=10, message=f"the remaining plan breaks: {spliced.message}")
+                may_wait = True
+                continue
+            for o in more - tolerated:
                 (tolerated if self._broken_alone(o) else owners).add(o)
 
-    def _plan_owners(self, owners: set[str], start: State, fixed: list[FixedRepair]) -> PlanResult:
+    def joint(self, task: TaskInstance, repairs: Sequence[Sequence[GroundAction]]) -> tuple[Splice, list[str]] | None:
+        """Joint repair (v3.3): the gap's owner cannot be repaired alone because other
+        aircraft hold what it needs (a stand, a unit). Replan it together with the aircraft
+        it interacts with: first those on its stand, then those whose units it shares, at
+        most ``max_owners``. For each group the owners are planned in three orders: as they
+        finish under the current schedule, with the gap's owner last (it waits for the
+        others), and first (they wait for it). Each of ``repairs`` (sequences refused only by
+        the global check) is tried fixed in place, after the empty repair. A joint plan is
+        taken only if it passes the splice check and the schedule meets every deadline."""
+        engine, adapter = self.c.engine, self.c.adapter
+        rank = self._finish_order()
+        for group in self._interacting():
+            by_finish = sorted(group, key=lambda o: (rank.get(o, 0), o))
+            rest = [o for o in by_finish if o != self.owner]
+            orders = [by_finish, [*rest, self.owner], [self.owner, *rest]]
+            for k, order in enumerate(orders):
+                if order in orders[:k]:
+                    continue
+                for actions in ([], *repairs):
+                    owners = group | adapter.owners_in(actions, self.state)
+                    if len(owners) > self.c.cfg.max_owners:
+                        continue
+                    committed, start = self.planning_state(owners, relaxed=True)
+                    committed, _ = self.planning_state(owners)
+                    fixed = [FixedRepair(task.id, tuple(actions))] if actions else []
+                    result = self._plan_owners(owners, start, fixed, [*order, *sorted(owners - group)])
+                    if not result.ok or result.plan is None:
+                        continue
+                    if actions and not any(task.id in s.task_path for s in result.plan.steps):
+                        continue
+                    spliced = splice(
+                        self.domain,
+                        engine.plan,
+                        engine.actions,
+                        engine.started,
+                        (set(self.drop) | set(self.c.owned_steps(owners))) - set(committed),
+                        result.plan,
+                        self.state,
+                        dispatch_order=_dispatch_order(engine),
+                        routed=adapter.routed,
+                        route=adapter.route,
+                        committed=committed,
+                        accept=self._orderable,
+                    )
+                    if isinstance(spliced, Splice) and self.schedule_check(spliced) is None:
+                        return spliced, sorted(owners)
+        return None
+
+    def _finish_order(self) -> dict[str, int]:
+        """When each owner's last step starts under the current schedule."""
+        engine, adapter = self.c.engine, self.c.adapter
+        last: dict[str, int] = {}
+        for i, a in engine.actions.items():
+            o = adapter.owner_of(a, self.state)
+            if o is not None and i in engine.schedule.start:
+                last[o] = max(last.get(o, engine.schedule.start[i]), engine.schedule.start[i])
+        return last
+
+    def _interacting(self) -> list[set[str]]:
+        """Groups of owners to replan jointly, smallest first: the gap's owner with those
+        that work at the same location, then also those that use a unit it uses, nearest in
+        the schedule first; each with unstarted work, at most ``max_owners`` in a group."""
+        engine, adapter = self.c.engine, self.c.adapter
+        pending = {
+            o
+            for i, a in engine.actions.items()
+            if i not in engine.started and (o := adapter.owner_of(a, self.state)) is not None
+        }
+        spans = engine.spec.spans
+        mine = [sp for sp in spans if sp.group == self.owner]
+        places = {sp.location for sp in mine}
+        units = {engine.schedule.unit_of.get(sp.id, sp.unit) for sp in mine}
+        units |= {u for sp in mine for u in sp.candidates}
+        mean = sum(engine.schedule.start.get(sp.first, 0) for sp in mine) / len(mine) if mine else 0.0
+
+        def near(o: str) -> float:
+            at = [engine.schedule.start.get(sp.first, 0) for sp in spans if sp.group == o]
+            return min((abs(t - mean) for t in at), default=0.0)
+
+        here = {sp.group for sp in spans if sp.location in places and sp.group in pending} - {self.owner}
+        shared = {
+            sp.group for sp in spans if sp.group in pending and engine.schedule.unit_of.get(sp.id, sp.unit) in units
+        } - {self.owner}
+        groups: list[set[str]] = []
+        chosen = {self.owner}
+        for pool in (here, shared - here):
+            for o in sorted(pool, key=lambda o: (near(o), o)):
+                if len(chosen) >= self.c.cfg.max_owners:
+                    break
+                chosen = chosen | {o}
+                if len(chosen) in (2, 3, self.c.cfg.max_owners):
+                    groups.append(chosen)
+        if len(chosen) > 1 and chosen not in groups:
+            groups.append(chosen)
+        return groups
+
+    def _plan_owners(
+        self, owners: set[str], start: State, fixed: list[FixedRepair], order: Sequence[str] | None = None
+    ) -> PlanResult:
         """Replan the owners' top tasks one after another, in the order their work had in
-        the plan (as the bank was planned), each from the state the previous one leaves;
+        the plan (as the bank was planned) or in ``order``, each from the state the previous one leaves;
         the plans are merged without edges between owners (deordering adds the causal
         ones). Interleaving them in one network lets a later aircraft take units an
         earlier one needs."""
@@ -365,7 +549,11 @@ class _Site:
             o = self.c.adapter.owner_of(s.action, self.state)
             if o in owners:
                 first.setdefault(o, s.index)
-        ordered = sorted(owners, key=lambda o: (first.get(o, len(engine.plan.steps)), o))
+        ordered = (
+            list(order)
+            if order is not None
+            else sorted(owners, key=lambda o: (first.get(o, len(engine.plan.steps)), o))
+        )
         state, expansions = start, 0
         steps: list[PlanStep] = []
         edges: set[tuple[int, int]] = set()
@@ -397,7 +585,8 @@ class _Site:
         )
 
     def _broken_alone(self, owner: str) -> bool:
-        """The owner's remaining work cannot be planned even without any repair."""
+        """The owner's remaining work cannot be planned even without any repair, and not
+        because it waits for another owner to leave."""
         if owner not in self._alone:
             _, start = self.planning_state({owner}, relaxed=True)
             result = plan(
@@ -420,12 +609,24 @@ class _Site:
         result = self.splice_for(task, actions)
         if isinstance(result, Rejection):
             return None  # check 10 reports it
+        return self.schedule_check(result)
+
+    def _fixed(self, result: Splice) -> Fixed:
         engine = self.c.engine
-        fixed = Fixed(
+        return Fixed(
             {result.index_map[i]: t for i, t in engine.started.items() if i in result.index_map},
             {result.index_map[i]: t for i, t in engine.finished.items() if i in result.index_map},
             {},
         )
+
+    def _orderable(self, result: Splice) -> bool:
+        actions = {s.index: s.action for s in result.plan.steps}
+        return self.c.engine.scheduler.orderable(result.plan, actions, self.state, self._fixed(result))
+
+    def schedule_check(self, result: Splice) -> Rejection | None:
+        """Check 8 of a spliced plan: the scheduler can model it and meets every deadline."""
+        engine = self.c.engine
+        fixed = self._fixed(result)
         actions_now = {s.index: s.action for s in result.plan.steps}
         try:
             _, schedule = engine.scheduler.build(result.plan, actions_now, self.state, fixed)
@@ -527,7 +728,9 @@ class RepairController:
             state = self.adapter.route(
                 assume_routed(self.domain, state, engine.actions[j], self.adapter.routed), engine.actions[j]
             )
-            if self.cfg.naive:  # no symbolic rule checking: physical preconditions only
+            if self.cfg.naive and str(engine.actions[j]) in self.repair_actions:
+                # an unchecked repair: physical preconditions only, whatever rule it breaks shows
+                # when it runs. Every other step is watched as in the validated system
                 bad = next((lit for lit in self.domain.ground(engine.actions[j]).pre if not state.holds(lit)), None)
                 if bad is not None:
                     return j, f"lookahead: {engine.actions[j]} will fail: precondition {bad} is false"
@@ -609,6 +812,7 @@ class RepairController:
             given = engine.scheduler.waive([engine.actions[i] for i in sorted(missed) if i in engine.actions])
             engine.failed_schedule = None
             if given:
+                engine.record(engine.scheduler.waiver(given))
                 self._record(
                     trigger=kind,
                     cause=reason,
@@ -632,6 +836,8 @@ class RepairController:
                 trigger=kind, cause=reason, outcome="safe_stop", report=f"stopped safely: no owner for {reason}"
             )
             return None
+        if self.cfg.mode == "chathtn":
+            return self._chathtn(owner, step, state, kind, reason)
         if self.cfg.mode == "replan":
             replanned = _Site(self, owner, (), {step}, at_gap=state).replan_all()
             if isinstance(replanned, Splice) and plan_churn(engine, replanned.plan, replanned.index_map)["churn"] == 0:
@@ -656,7 +862,7 @@ class RepairController:
         if isinstance(spliced, Splice):
             # a lookahead stop follows a change in the belief (an observation): another branch
             outcome = Outcome.NEW_BRANCH if kind == "lookahead" else Outcome.ENCODED_ALTERNATIVE
-            self._record(trigger=kind, cause=reason, outcome=outcome.value, owner=owner)
+            self._record(trigger=kind, cause=reason, outcome=outcome.value, owner=owner, replanned=list(spliced.owners))
             return spliced.plan, spliced.index_map, f"{outcome.value}: {owner} replanned"
 
         # method gap: pin the first task no method can refine
@@ -676,6 +882,10 @@ class RepairController:
         gap = next((g for g in located.gaps if g.task is not None and g.task.id in path), None)
         gap = gap or (located.gaps[0] if located.gaps else located.failure)
         if gap is None or gap.task is None:
+            unlocated: dict[str, Any] = dict(trigger=kind, cause=reason, outcome="unlocated", owner=owner)
+            fallback = self._fallback(site, top, None, unlocated)
+            if fallback is not None:
+                return fallback
             self._record(
                 trigger=kind,
                 cause=reason,
@@ -742,20 +952,128 @@ class RepairController:
             record["gated"] = True
             record["shadow"] = result.shadow.check_id if result.shadow else None
         if result.status == "admitted" and result.task is not None and result.proposal is not None:
-            spliced = (
-                site.naive_splice(result.task, result.proposal.ground(), step)
-                if result.gated
-                else site.splice_for(result.task, result.proposal.ground())
-            )
+            # the same placement with and without validation, so that the ablation differs only in
+            # whether the verdict counts; an unchecked repair that fits nowhere is forced in
+            spliced = site.splice_for(result.task, result.proposal.ground())
+            if result.gated and isinstance(spliced, Rejection):
+                spliced = site.naive_splice(result.task, result.proposal.ground(), step)
             if isinstance(spliced, Splice):
                 self.repair_actions |= {str(a) for a in result.proposal.ground()}
-                self._record(**record)
+                self._record(**record, replanned=list(spliced.owners))
                 return spliced.plan, spliced.index_map, f"repair of {result.task.id} ({result.rung})"
             record["status"], record["report"] = "stopped", f"admitted repair could not be spliced: {spliced.message}"
         elif result.status == "rescheduled":
             self._record(**record)
             return engine.plan, {s.index: s.index for s in engine.plan.steps}, f"reschedule for {gap.task.id}"
+        fallback = self._fallback(site, gap.task, result, record)
+        if fallback is not None:
+            return fallback
         record["outcome_final"] = "safe_stop"
         record["report"] = f"stopped safely at {gap.task.id}: {record['report']}"
         self._record(**record)
+        return None
+
+    def _chathtn(
+        self, owner: str, step: int, state: State, kind: str | None, reason: str
+    ) -> tuple[Any, dict[int, int], str] | None:
+        """The planning-time gap-filling baseline (``proposers/chathtn.py``)."""
+        engine, filler, ladder = self.engine, self.proposer, self.cfg.ladder
+        record: dict[str, Any] = dict(trigger=kind, cause=reason, owner=owner, proposer_calls=0, repair=[])
+        verifier = Validator(VERIFIER)
+        fills: list[FixedRepair] = []
+        shadows: list[int | None] = []
+        rejected: list[int] = []
+        site = _Site(self, owner, (), {step}, at_gap=state)
+        replanned = site.replan_all()
+        while isinstance(replanned, Rejection) and isinstance(filler, ChatHTNFiller) and len(fills) < 4:
+            gap = site.bank_gap(fills)
+            if gap is None or gap.task is None:
+                break
+            at = _Site(self, owner, gap.parent_chain, {step}, at_gap=gap.state)
+            ctx = at.gap_context(gap.task, frozenset(), ladder.k_max)
+            feedback: list[Rejection] = []
+            accepted: tuple[GroundAction, ...] | None = None
+            for _ in range(ladder.attempts_per_level):
+                self.proposer_calls += 1
+                record["proposer_calls"] += 1
+                answers = filler.fill(ctx, gap, feedback)
+                if not answers:
+                    break
+                verdict = verifier.validate(answers[0], ctx)
+                if verdict.admitted and verdict.proposal is not None:
+                    accepted = tuple(verdict.proposal.ground())
+                    # what this system's validator would have said (recorded, not used)
+                    shadow = self.validator.validate(verdict.proposal, ctx)
+                    shadows.append(shadow.rejection.check_id if shadow.rejection else None)
+                    break
+                if verdict.rejection is not None:
+                    feedback.append(verdict.rejection)
+                    rejected.append(verdict.rejection.check_id)
+            if accepted is None:
+                break
+            record["gap_task"] = gap.task.id
+            record["repair"] += [str(a) for a in accepted]
+            fills.append(FixedRepair(gap.task.id, accepted))
+            replanned = site.replan_all(fills)
+        record["proposer_rejections"] = rejected
+        record["shadow_fills"] = shadows
+        if isinstance(replanned, Splice) and plan_churn(engine, replanned.plan, replanned.index_map)["churn"] == 0:
+            replanned = Rejection(check_id=10, message="full replanning finds the same plan again")
+        if isinstance(replanned, Splice):
+            self.repair_actions |= {str(a) for f in fills for a in f.actions}
+            record.update(outcome="filled_replan" if fills else "full_replan", rung="llm" if fills else "planner")
+            self._record(**record, status="admitted")
+            return replanned.plan, replanned.index_map, "full replan with model decompositions"
+        self._record(**record, outcome="safe_stop", report=f"stopped safely: {replanned.message}")
+        return None
+
+    def _fallback(
+        self, site: _Site, task: TaskInstance, result: LadderOutcome | None, record: dict[str, Any]
+    ) -> tuple[Any, dict[int, int], str] | None:
+        """v3.3: what is tried, in order, when no repair is admissible at any level, before
+        the safe stop. All three are symbolic and none bypasses a safety rule."""
+        cfg, engine = self.cfg, self.engine
+        verdicts = result.verdicts if result is not None else []
+        refused = [v for v in verdicts if v.rejection is not None and v.proposal is not None]
+        if cfg.joint:
+            alone = [
+                v.proposal.ground()
+                for v in refused
+                if v.proposal is not None and v.rejection is not None and v.rejection.check_id == 10
+                if v.proposal.task_id == task.id and v.proposal.ground()
+            ]
+            unique = list(dict.fromkeys(tuple(a) for a in alone))[:3]
+            joint = site.joint(task, unique)
+            if joint is not None:
+                spliced, owners = joint
+                record.update(status="admitted", rung="joint", owners=owners, report=f"joint repair: {owners}")
+                self._record(**record)
+                return spliced.plan, spliced.index_map, f"joint repair of {', '.join(owners)}"
+        if cfg.late:
+            for v in refused:
+                if v.proposal is None or v.rejection is None or v.rejection.rule_id != "C10":
+                    continue
+                level = next((t for t in (task, *reversed(site.chain)) if t.id == v.proposal.task_id), None)
+                spliced_late = site.splice_for(level, v.proposal.ground()) if level is not None else None
+                if not isinstance(spliced_late, Splice):
+                    continue  # check 10
+                if cfg.grounding is not None and cfg.grounding(v.proposal.ground()) is not None:
+                    continue  # check 9 comes after check 8, so it has not run on this repair yet
+                self.repair_actions |= {str(a) for a in v.proposal.ground()}
+                record.update(
+                    status="admitted",
+                    rung="late",
+                    repair=[str(a) for a in v.proposal.ground()],
+                    source=v.proposal.source,
+                    replanned=list(spliced_late.owners),
+                    report="repair refused only for an off-block deadline; that flight fails, the rest goes on",
+                )
+                self._record(**record)
+                return spliced_late.plan, spliced_late.index_map, f"late repair of {v.proposal.task_id}"
+        if cfg.fallback_replan:
+            replanned = site.replan_all()
+            if isinstance(replanned, Splice) and plan_churn(engine, replanned.plan, replanned.index_map)["churn"] > 0:
+                record.update(status="admitted", rung="replan", report="full replanning after the ladder failed")
+                self._record(**record)
+                return replanned.plan, replanned.index_map, "full replan (last symbolic fallback)"
         return None

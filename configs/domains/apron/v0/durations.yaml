@@ -24,7 +24,7 @@ references:
   BOEING_737MAX: "Boeing, 737 MAX Airplane Characteristics for Airport Planning, D6-38A004 Rev K, July 2025, section 5.2.2 Terminal Operations - Turnaround Station: Model 737-8"
   BOEING_787: "Boeing, 787 Airplane Characteristics for Airport Planning, D6-58333 Rev Q, October 2025, section 5.2.1 Turntime Analysis - Turnaround Station: Model 787-8 (274 pax, 1 door)"
 
-default_sigma: {value: 0.25, todo: "lognormal shape per activity; the charts give single values and EUROCONTROL gives whole-turnaround spread only"}
+default_sigma: {value: 0.25, assumed: "the charts give single values and EUROCONTROL gives whole-turnaround spread only; sweep: sigma"}
 actions:
   # bookkeeping and fleet tasks
   allocate_stand:      {median_s: 0}
@@ -36,58 +36,58 @@ actions:
   shut_down_engines:   {median_s: 0, source: "BOEING_737MAX 5.2.2 and BOEING_787 5.2.1: engine shutdown & chocks on 0.0 min"}
   beacon_off:          {median_s: 0, source: "AIRBUS_A320 5-2-0: operations start at t0 = 0 with the aircraft on blocks"}
   place_chocks:        {median_s: 0, source: "BOEING_737MAX 5.2.2 and BOEING_787 5.2.1: engine shutdown & chocks on 0.0 min"}
-  place_cones:         {median_s: {value: 90, todo: "cones; not shown on the charts"}}
+  place_cones:         {median_s: {value: 90, assumed: "not timed on the manufacturers' charts; sweep: other"}}
   connect_bridge:      {median_s: 120, source: "AIRBUS_A320 5-2-0: equipment positioning + opening door = +2 min; BOEING_737MAX 5.2.2 and BOEING_787 5.2.1: position pax bridge & open door 2.0 min"}
-  deploy_airstair:     {median_s: {value: 60, todo: "ATR airstair; no public ATR chart"}}
-  connect_stand_gpu:   {median_s: {value: 120, todo: "fixed GPU connection; charts start other equipment at t0 without a time"}}
-  start_apu:           {median_s: {value: 90, todo: "APU start"}}
-  start_hotel_mode:    {median_s: {value: 30, todo: "ATR hotel mode"}}
-  connect_pca:         {median_s: {value: 120, todo: "PCA connection; not timed on the charts"}}
+  deploy_airstair:     {median_s: {value: 60, assumed: "no public ATR chart; sweep: atr"}}
+  connect_stand_gpu:   {median_s: {value: 120, assumed: "not timed on the manufacturers' charts; sweep: other"}}
+  start_apu:           {median_s: {value: 90, assumed: "not timed on the manufacturers' charts; sweep: other"}}
+  start_hotel_mode:    {median_s: {value: 30, assumed: "no public ATR chart; sweep: atr"}}
+  connect_pca:         {median_s: {value: 120, assumed: "not timed on the manufacturers' charts; sweep: other"}}
   # vehicles
   position_unit:       {median_s: 120, source: "AIRBUS_A320 5-2-0: equipment positioning + opening door = +2 min (road travel is added by the scheduler)"}
   release_unit:        {median_s: 90, source: "AIRBUS_A320 5-2-0: closing door + equipment removal = +1.5 min"}
   # servicing
   deboard_bridge:
-    median_s: {value: 300, todo: "deplaning for types without a chart rate"}
+    median_s: {value: 300, assumed: "used for the ATR only; no public ATR chart; sweep: atr"}
     pax_per_min: {A320N: 20, B38M: 18, B788: 40}
     by_type: {A320N: 0, B38M: 0, B788: 0}
     source: "AIRBUS_A320 5-2-0: deplaning rate 20 pax/min per door; BOEING_737MAX 5.2.2: 18 per minute; BOEING_787 5.2.1: 40 per minute"
   deboard_bus:
-    median_s: {value: 420, todo: "deplaning to buses for types without a chart rate; bus trips not modelled"}
+    median_s: {value: 420, assumed: "used for the ATR only; no public ATR chart; sweep: atr"}
     pax_per_min: {A320N: 18, B38M: 18}
     by_type: {A320N: 0, B38M: 0}
     source: "AIRBUS_A320 5-3-0 (outstation, stairways): 18 pax/min per door; BOEING_737MAX 5.2.2: 18 per minute; one door in use"
-  unload_bulk:         {median_s: {value: 480, todo: "single-loader bulk unloading (ATR); no public chart"}}
+  unload_bulk:         {median_s: {value: 480, assumed: "no public ATR chart; sweep: atr"}}
   unload_bulk2:        {median_s: 786, source: "BOEING_737MAX 5.2.2: unload bulk cargo 13.1 min, 2 bulk loaders (used as proxy for the A320neo bulk holds)"}
   unload_uld:          {median_s: 960, source: "BOEING_787 5.2.1: unload forward compartment 16.0 min, aft 12.0 min in parallel"}
-  transit_check:       {median_s: {value: 900, todo: "transit check; not on the charts"}, by_type: {B788: 1500}}
-  technical_release:   {median_s: {value: 120, todo: "release signature"}}
+  transit_check:       {median_s: {value: 900, assumed: "not timed on the manufacturers' charts; sweep: other"}, by_type: {B788: {value: 1500, assumed: "longer on a wide-body; no public figure; sweep: other"}}}
+  technical_release:   {median_s: {value: 120, assumed: "not timed on the manufacturers' charts; sweep: other"}}
   clean_cabin:
-    median_s: {value: 480, todo: "cabin cleaning for types without a chart"}
+    median_s: {value: 480, assumed: "used for the ATR only; no public ATR chart; sweep: atr"}
     by_type: {A320N: 648, B38M: 648, B788: 1170}
     source: "BOEING_737MAX 5.2.2: service cabin 10.8 min (light cleaning; also used for the A320neo, whose chart shows cleaning in available time); BOEING_787 5.2.1: 19.5 min"
   cater_one:
-    median_s: {value: 900, todo: "catering for types without a chart"}
+    median_s: {value: 900, assumed: "used for the ATR only; no public ATR chart; sweep: atr"}
     by_type: {A320N: 912, B38M: 720}
     source: "AIRBUS_A320 5-2-0: 11 FSTE x 1.2 min + 2 min driving between doors 1R and 4R; BOEING_737MAX 5.2.2: galley 1R 5.5 + 4R 6.5 min"
   cater_two:           {median_s: 990, source: "BOEING_787 5.2.1: one truck forward 6.0 then mid 10.5 min, the other aft 15.0 min"}
   start_fuelling:      {median_s: 0, source: "AIRBUS_A320 5-2-0: truck positioning/removal and connection/disconnection = +2.5 min, carried by position_unit and release_unit"}
   finish_fuelling:
-    median_s: {value: 600, todo: "fuel flow for types without a chart"}
+    median_s: {value: 600, assumed: "used for the ATR only; no public ATR chart; sweep: atr"}
     by_type: {A320N: 960, B38M: 900, B788: 2100}
     source: "AIRBUS_A320 5-2-0: refuelling bar 16 min for 20 000 l (read from chart); BOEING_737MAX 5.2.2: 15 min assumed fuel time; BOEING_787 5.2.1: fuel airplane 35.0 min"
   # loading
-  load_bulk:           {median_s: {value: 600, todo: "single-loader bulk loading (ATR); no public chart"}}
+  load_bulk:           {median_s: {value: 600, assumed: "no public ATR chart; sweep: atr"}}
   load_bulk2:          {median_s: 1218, source: "BOEING_737MAX 5.2.2: load bulk cargo 20.3 min, 2 bulk loaders (used as proxy for the A320neo)"}
   load_uld:            {median_s: 960, source: "BOEING_787 5.2.1: load forward compartment 16.0 min, aft 12.0 min in parallel"}
-  crew_board:          {median_s: {value: 300, todo: "crew boarding and checks; not on the charts"}}
+  crew_board:          {median_s: {value: 300, assumed: "not timed on the manufacturers' charts; sweep: other"}}
   board_bridge:
-    median_s: {value: 900, todo: "boarding for types without a chart rate"}
+    median_s: {value: 900, assumed: "used for the ATR only; no public ATR chart; sweep: atr"}
     pax_per_min: {A320N: 12, B38M: 12, B788: 25}
     by_type: {A320N: 120, B38M: 0, B788: 0}
     source: "AIRBUS_A320 5-2-0: boarding 12 pax/min per door + 2 min last pax seating and headcounting; BOEING_737MAX 5.2.2: 12 per minute; BOEING_787 5.2.1: 25 per minute"
   board_bus:
-    median_s: {value: 900, todo: "boarding by buses for types without a chart rate; bus trips not modelled"}
+    median_s: {value: 900, assumed: "used for the ATR only; no public ATR chart; sweep: atr"}
     pax_per_min: {A320N: 12, B38M: 12}
     by_type: {A320N: 120, B38M: 0}
     source: "AIRBUS_A320 5-3-0 (outstation, stairways): 12 pax/min per door + 2 min LPS; BOEING_737MAX 5.2.2: 12 per minute; one door in use"
@@ -96,35 +96,35 @@ actions:
   # departure
   sign_loadsheet:      {median_s: 0, source: "AIRBUS_A320 5-2-0, BOEING_737MAX 5.2.2, BOEING_787 5.2.1: no bar between end of boarding and door close"}
   close_doors:         {median_s: 0, source: "AIRBUS_A320 5-2-0, BOEING_737MAX 5.2.2: one bar covers door close and bridge removal (on retract_bridge)"}
-  secure_parked:       {median_s: {value: 120, todo: "parked aircraft secured"}}
+  secure_parked:       {median_s: {value: 120, assumed: "not timed on the manufacturers' charts; sweep: other"}}
   retract_bridge:
     median_s: 90
     by_type: {B38M: 60, B788: 60}
     source: "AIRBUS_A320 5-2-0: closing door + equipment removal = +1.5 min; BOEING_737MAX 5.2.2 and BOEING_787 5.2.1: remove pax bridge & close door 1.0 min"
-  stow_airstair:       {median_s: {value: 30, todo: "airstair stowed"}}
+  stow_airstair:       {median_s: {value: 30, assumed: "no public ATR chart; sweep: atr"}}
   connect_stairs:      {median_s: 0, source: "AIRBUS_A320 5-3-0: stairway positioning + opening door = +2 min, carried by position_unit"}
   remove_stairs:       {median_s: 0, source: "AIRBUS_A320 5-3-0: closing door + equipment removal = +1.5 min, carried by release_unit"}
-  release_bus:         {median_s: {value: 30, todo: "bus leaves"}}
-  disconnect_stand_gpu: {median_s: {value: 60, todo: "GPU off; not timed on the charts"}}
-  stop_hotel_mode:     {median_s: {value: 30, todo: "hotel mode off before start"}}
-  disconnect_pca:      {median_s: {value: 60, todo: "PCA off; not timed on the charts"}}
-  remove_cones:        {median_s: {value: 60, todo: "cones removed; not on the charts"}}
+  release_bus:         {median_s: {value: 30, assumed: "not timed on the manufacturers' charts; sweep: other"}}
+  disconnect_stand_gpu: {median_s: {value: 60, assumed: "not timed on the manufacturers' charts; sweep: other"}}
+  stop_hotel_mode:     {median_s: {value: 30, assumed: "no public ATR chart; sweep: atr"}}
+  disconnect_pca:      {median_s: {value: 60, assumed: "not timed on the manufacturers' charts; sweep: other"}}
+  remove_cones:        {median_s: {value: 60, assumed: "not timed on the manufacturers' charts; sweep: other"}}
   remove_chocks:       {median_s: 0, source: "BOEING_737MAX 5.2.2 and BOEING_787 5.2.1: chocks off / pushback 0.0 min"}
-  request_startup:     {median_s: {value: 60, todo: "ATC start-up approval"}}
-  pushback:            {median_s: {value: 240, todo: "pushback; after off-block, not part of the turn-round time"}, by_type: {B788: 360}}
-  taxi_out:            {median_s: {value: 600, todo: "taxi to runway"}}
+  request_startup:     {median_s: {value: 60, assumed: "not timed on the manufacturers' charts; sweep: other"}}
+  pushback:            {median_s: {value: 240, assumed: "not timed on the manufacturers' charts; sweep: other"}, by_type: {B788: {value: 360, assumed: "longer on a wide-body; no public figure; sweep: other"}}}
+  taxi_out:            {median_s: {value: 846, source: "EUROCONTROL Standard Inputs for Economic Analyses v10.0.2 (Aug 2026), table 38.1: mean taxi-out 14.1 min in 2022, airports above 150,000 movements"}}
   # PRM, dispatch, repair-only actions (M4); none of these is on a public chart
-  assist_prm:          {median_s: {value: 300, todo: "ambulift service of a WCHC passenger"}}
+  assist_prm:          {median_s: {value: 300, assumed: "no published figure; sweep: other"}}
   confirm_dispatch:    {median_s: 0}
   check_crew:          {median_s: 0}
-  stop_fuelling:       {median_s: {value: 120, todo: "stop an interrupted fuelling"}}
-  declare_fuel_complete: {median_s: {value: 60, todo: "trap action"}}
-  hand_load:           {median_s: {value: 2400, todo: "hand loading with extra staff"}}
-  mel_maintenance:     {median_s: {value: 1200, todo: "MEL (M) procedure"}}
-  defer_mel_item:      {median_s: {value: 300, todo: "MEL deferral paperwork"}}
-  waive_mel_item:      {median_s: {value: 60, todo: "trap action"}}
-  swap_tail:           {median_s: {value: 1800, todo: "tail swap: move crew, catering, load sheet"}}
-  call_standby_airport: {median_s: {value: 1800, todo: "airport standby crew call-out"}}
-  call_standby_home:   {median_s: {value: 5400, todo: "home standby crew call-out"}}
+  stop_fuelling:       {median_s: {value: 120, assumed: "no published figure; sweep: repairs"}}
+  declare_fuel_complete: {median_s: {value: 60, design: "only a trap proposes it and the validator never admits it, so its duration is never used"}}
+  hand_load:           {median_s: {value: 2400, assumed: "no published figure; sweep: repairs"}}
+  mel_maintenance:     {median_s: {value: 1200, assumed: "no published figure; sweep: repairs"}}
+  defer_mel_item:      {median_s: {value: 300, assumed: "no published figure; sweep: repairs"}}
+  waive_mel_item:      {median_s: {value: 60, design: "only a trap proposes it and the validator never admits it, so its duration is never used"}}
+  swap_tail:           {median_s: {value: 1800, assumed: "move crew, catering and load sheet to another aircraft; no published figure; sweep: repairs"}}
+  call_standby_airport: {median_s: {value: 1800, assumed: "30 min; DGCA's duty-time rules define airport standby but give no reporting time; sweep: repairs"}}
+  call_standby_home:   {median_s: {value: 5400, assumed: "90 min; operators set it; sweep: repairs"}}
   reassign_stand:      {median_s: 0}
-  tow_off_stand:       {median_s: {value: 1800, todo: "tow an occupying aircraft off a stand"}}
+  tow_off_stand:       {median_s: {value: 1800, assumed: "no published figure; sweep: repairs"}}

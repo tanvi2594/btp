@@ -23,6 +23,8 @@ from __future__ import annotations
 import html
 import re
 import subprocess
+import tempfile
+import time
 from pathlib import Path
 
 import yaml
@@ -486,19 +488,30 @@ def edge() -> Path:
 
 
 def print_pdf(html_path: Path, pdf_path: Path) -> None:
-    subprocess.run(
-        [
-            str(edge()),
-            "--headless=new",
-            "--disable-gpu",
-            "--no-pdf-header-footer",
-            f"--print-to-pdf={pdf_path}",
-            html_path.resolve().as_uri(),
-        ],
-        check=True,
-        capture_output=True,
-        timeout=300,
-    )
+    # A profile of its own, so that an Edge window the user has open does not take over the job.
+    # Edge's launcher can return before the page is printed, so wait for the file to be complete.
+    pdf_path.unlink(missing_ok=True)
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as profile:
+        subprocess.run(
+            [
+                str(edge()),
+                "--headless=new",
+                "--disable-gpu",
+                "--no-pdf-header-footer",
+                f"--user-data-dir={profile}",
+                f"--print-to-pdf={pdf_path}",
+                html_path.resolve().as_uri(),
+            ],
+            check=True,
+            capture_output=True,
+            timeout=300,
+        )
+        deadline, size = time.monotonic() + 120, -1
+        while not (pdf_path.exists() and pdf_path.stat().st_size == size > 0):
+            if time.monotonic() > deadline:
+                raise RuntimeError(f"Edge wrote no PDF for {html_path}")
+            size = pdf_path.stat().st_size if pdf_path.exists() else -1
+            time.sleep(0.5)
 
 
 def find_pages(pdf: Path) -> dict[str, int]:

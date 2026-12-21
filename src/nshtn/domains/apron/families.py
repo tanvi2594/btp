@@ -41,6 +41,7 @@ class Target(FrozenModel):
     index: int = 0
     types: list[str] | None = None
     stand_has: list[str] = Field(default_factory=list)  # e.g. bridge_ok, stand_hydrant
+    max_turn_s: int | None = None  # only visits scheduled to stay at most this long
 
 
 class Spare(FrozenModel):
@@ -99,6 +100,8 @@ def choose_target(instance: ApronInstance, target: Target, stands: Mapping[str, 
         pool = sorted((v for v in visits if v.outbound), key=lambda v: (v.sobt, v.id))
     if target.types is not None:
         pool = [v for v in pool if v.ac_type in target.types]
+    if target.max_turn_s is not None:
+        pool = [v for v in pool if v.sobt - v.sibt <= target.max_turn_s]
     if target.stand_has:
         facts = set(map(tuple, instance.facts))
         stands = stands or {}

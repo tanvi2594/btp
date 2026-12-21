@@ -56,9 +56,25 @@ class Corpus:
     def in_force(self, c: Clause, as_of: date | None = None) -> bool:
         return c.effective_date <= (as_of or self.as_of)
 
-    def search(self, query: str, k: int = 4, as_of: date | None = None, skip_general: bool = True) -> list[Clause]:
+    def search(
+        self,
+        query: str,
+        k: int = 4,
+        as_of: date | None = None,
+        skip_general: bool = True,
+        actions: Sequence[str] = (),
+    ) -> list[Clause]:
+        """The ``k`` clauses in force that fit the query best. ``actions``: the action names
+        ranked by their distance to the gap's goal (RAG-1); a clause then also ranks by its
+        best action, because words alone do not say which procedure can reach the goal."""
         q = tokenize(query)
-        fused = rrf([ranking(self._bm25.scores(q)), ranking(self._tfidf.scores(q))])
+        rankings = [ranking(self._bm25.scores(q)), ranking(self._tfidf.scores(q))]
+        if actions:
+            place = {a: i for i, a in enumerate(actions)}
+            best = {i: min(place[a] for a in c.applies_to if a in place)
+                    for i, c in enumerate(self.clauses) if any(a in place for a in c.applies_to)}  # fmt: skip
+            rankings.append(sorted(best, key=lambda i: (best[i], i)))
+        fused = rrf(rankings)
         order = sorted(fused, key=lambda i: (-fused[i], i))
         out = []
         for i in order:

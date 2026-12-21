@@ -1,19 +1,22 @@
-# Domain B (warehouse) stub: just enough to exercise the core interfaces.
-# Sizes follow the Further Work Proposal's starting point (2 robots, 4 orders);
-# the full model (40 locations, 6 aisles, 4 robots, 8 to 12 orders) is later work.
-robots: 2
-shelves: 8
-stations: 2
-orders: {min: 3, max: 4}
-lines_per_order: {min: 1, max: 3}
-robot_capacity: {value: 2, todo: "payload limit per robot (items); no source yet"}
-d_max: 40
+# Domain B (warehouse). Sizes follow the Further Work Proposal's starting point (2 robots,
+# 4 orders). Every value has a basis: {value, source | design | assumed}.
+robots: {value: 2, design: "Further Work Proposal, starting size"}
+shelves: {value: 8, design: "small enough to inspect by hand"}
+stations: {value: 2, design: "one alternative when a station fails"}
+orders: {min: {value: 3, design: "Further Work Proposal, starting size"}, max: {value: 4, design: "as min"}}
+lines_per_order: {min: {value: 1, design: "small orders"}, max: {value: 3, design: "as min"}}
+robot_capacity: {value: 2, assumed: "items one robot carries"}
+d_max: {value: 40, design: "recursion bound of the planner"}
 
 durations:            # seconds; lognormal median and shape
-  move:     {median_s: {value: 40, todo: "grid travel time; replace by shortest-path cost"}, sigma: 0.2}
-  pick:     {median_s: {value: 25, todo: "pick time per item"}, sigma: 0.3}
-  drop:     {median_s: {value: 10, todo: "hand-over time at station"}, sigma: 0.2}
-  reserve:  {median_s: 0, sigma: 0}
-  pack:     {median_s: {value: 90, todo: "pack time per order"}, sigma: 0.25}
-  verify:   {median_s: {value: 20, todo: "scan and weight check"}, sigma: 0.2}
-  dispatch: {median_s: {value: 15, todo: "label and dispatch"}, sigma: 0.2}
+  move:     {median_s: {value: 40, assumed: "drive between two places"}, sigma: {value: 0.2, assumed: "traffic"}}
+  pick:     {median_s: {value: 25, assumed: "one item"}, sigma: {value: 0.3, assumed: "search and grip"}}
+  drop:     {median_s: {value: 10, assumed: "hand-over at a station"}, sigma: {value: 0.2, assumed: "manual work"}}
+  reserve:  {median_s: {value: 0, design: "a record in the stock system"}, sigma: {value: 0, design: "as median"}}
+  pack:     {median_s: {value: 90, assumed: "one order"}, sigma: {value: 0.25, assumed: "manual work"}}
+  verify:   {median_s: {value: 20, assumed: "scan and weigh"}, sigma: {value: 0.2, assumed: "manual work"}}
+  dispatch: {median_s: {value: 15, assumed: "label and hand over"}, sigma: {value: 0.2, assumed: "manual work"}}
+
+# an order's truck leaves this long after the order's nominal finish
+slack_s:
+  truck: {min: {value: 300, assumed: "trucks wait for a few minutes only"}, max: {value: 900, assumed: "as min"}}

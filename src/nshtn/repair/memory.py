@@ -72,7 +72,7 @@ def gap_text(domain: Domain, task: TaskInstance, goal: Iterable[Literal], state:
     arguments and the objects next to them (held by fewer than half of the objects of the
     same type), and what the task's methods need that those objects lack (a dead bridge:
     the stand lacks bridge_ok, which other stands have)."""
-    goal = list(goal)
+    goal = sorted(goal, key=str)  # a set has no order of its own: the text must not depend on the run
     unmet = [g for g in goal if not state.holds(g)]
     rules = gap_rule_ids(domain, task.name)
     reads = sorted({p for r in rules if r in domain.rules for p in domain.rules[r].reads})
@@ -114,6 +114,9 @@ def gap_text(domain: Domain, task: TaskInstance, goal: Iterable[Literal], state:
         "lacks " + " ".join(sorted(lacks)),
         "conditions " + " ".join(globals_),
     ]
+    numeric = domain.numeric_text(state, task.args)
+    if numeric:
+        parts.append("numeric " + "; ".join(numeric))
     return " | ".join(parts)
 
 

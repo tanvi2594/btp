@@ -1,0 +1,19 @@
+# The main language-model arms of the v3.3 campaign: one open-weight model at one service (PLAN.md A66).
+# LLM proposer settings (M5). The key is never stored here: it is read from the
+# environment variable named below (or from a git-ignored .env file in the repository root).
+provider: nvidia
+base_url: https://integrate.api.nvidia.com/v1   # NVIDIA API catalog, free for research and evaluation
+model: qwen/qwen4-35b-a3b        # open weights; gpt-oss-120b was withdrawn from this service on 2026-09-03
+api_key_env: NVIDIA_API_KEY
+temperature: 0.2
+max_tokens: 8000           # the model thinks before the JSON; at 3000 one of 8 practice answers (seed 0) came back empty
+timeout_s: 180
+retries: 8                 # on rate limits (HTTP 429, waits as the endpoint asks) and server errors
+json_mode: true            # ask the endpoint for a JSON object
+extra: {}                  # the endpoint refuses reasoning_effort for this model: its default is used
+prompt:
+  max_actions: 20          # action schemas shown, nearest to the goal first
+  max_facts: 120           # state facts shown
+  max_objects_per_type: 12
+log_dir: runs/v33/llm_logs # every prompt and answer, JSONL (the key is never logged)
+cache_dir: runs/v33/llm_cache_nvidia  # its own store: answers of two services are never mixed in one arm

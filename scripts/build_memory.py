@@ -1,7 +1,7 @@
 """Build the repair memory (RAG-2) and the learned methods from recorded training gaps,
 and measure the retrievers offline (no LLM calls).
 
-  uv run python scripts/build_memory.py --cases runs/cases_train --out runs/memory
+  uv run python scripts/build_memory.py            # runs/v33/cases -> runs/v33/memory
 
 Writes cases.jsonl (memory), learned_methods.pkl and .json (compiler), and
 retrieval_eval.json with:
@@ -44,8 +44,8 @@ def pattern(actions: list[Any]) -> tuple[str, ...]:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--cases", default="runs/cases_train")
-    ap.add_argument("--out", default="runs/memory")
+    ap.add_argument("--cases", default="runs/v33/cases")
+    ap.add_argument("--out", default="runs/v33/memory")
     args = ap.parse_args()
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -111,9 +111,9 @@ def main() -> None:
             per[fam][f"memory_hit1_a{a}"].append(float(bool(pats) and pats[0] == pattern(acts)))
             per[fam][f"memory_hit2_a{a}"].append(float(pattern(acts) in pats))
         repair_only = {n for n in names if getattr(domain.actions[n], "repair_only", False)} or names
-        top = corpus.search(text, k=4)
-        covered = any(repair_only <= set(c.applies_to) or (repair_only & set(c.applies_to)) for c in top)
-        per[fam]["procedure_hit4"].append(float(covered))
+        for key, near in (("procedure_hit4_text_only", []), ("procedure_hit4", ranked)):
+            top = corpus.search(text, k=4, actions=near)
+            per[fam][key].append(float(any(repair_only & set(c.applies_to) for c in top)))
 
     summary: dict[str, Any] = {
         "gaps_recorded": len(gaps),

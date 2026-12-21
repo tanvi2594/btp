@@ -193,9 +193,11 @@ def grpo_update(
     clip: float = 0.2,
     prox: float = 1e-3,
     passes: int = 2,
+    temperature: float = 1.0,
 ) -> dict[str, float]:
     """One GRPO update from groups of rollouts (each trajectory carries its reward and the
-    log-probabilities of the policy that sampled it)."""
+    log-probabilities of the policy that sampled it). ``temperature``: the one the rollouts
+    were sampled at; the policy that is updated is the one that explored."""
     opt = Adam(lr)
     used = 0
     for _ in range(passes):
@@ -207,10 +209,10 @@ def grpo_update(
             adv = (r - r.mean()) / (r.std() + 1e-6)
             for t, a in zip(group, adv, strict=True):
                 for s in t.steps:
-                    ratio = math.exp(policy.step_logp(s) - s.old_logp)
+                    ratio = math.exp(policy.step_logp(s, temperature) - s.old_logp)
                     if (a > 0 and ratio > 1 + clip) or (a < 0 and ratio < 1 - clip):
                         continue  # clipped: no gradient
-                    policy.add_grad(grad, s, a * ratio / len(group))
+                    policy.add_grad(grad, s, a * ratio / len(group), temperature)
             used += 1
         grad -= prox * (policy.w - ref.w)
         opt.ascend(policy.w, grad)

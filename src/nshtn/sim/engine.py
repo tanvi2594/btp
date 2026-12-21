@@ -55,9 +55,19 @@ class Scheduler(Protocol):
 
     def travel(self, a: str, b: str) -> int: ...
 
+    def orderable(
+        self, plan: PartialOrderPlan, actions: Mapping[int, GroundAction], belief: State, fixed: Fixed
+    ) -> bool:
+        """Whether the plan's order and the scheduler's own order constraints agree."""
+        ...
+
     def waive(self, actions: Sequence[GroundAction]) -> list[str]:
         """Give up the deadlines of these steps (their flights count as failed); returns
         what was given up, empty if nothing could be."""
+        ...
+
+    def waiver(self, given: Sequence[str]) -> dict[FluentKey, FluentValue]:
+        """The fluents that record the deadlines given up, for the rules to read."""
         ...
 
     def republish(
@@ -479,6 +489,11 @@ class Engine:
             del self.spec  # span ids refer to the old numbering
         self._go(why)
         return self.stop_reason is None
+
+    def record(self, updates: Mapping[FluentKey, FluentValue]) -> None:
+        """A decision that becomes part of the world and of the belief at once."""
+        self.truth = self.truth.with_fluents(dict(updates))
+        self.belief = self.belief.with_fluents(dict(updates))
 
     def finish(self, status_reason: str | None = None) -> EpisodeResult:
         status: Literal["completed", "stopped"] = (

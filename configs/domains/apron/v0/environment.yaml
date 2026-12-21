@@ -1,11 +1,11 @@
 # A-CDM sequencer and weather for v0. T0 runs in clear weather with no alert.
 acdm:
-  runway_departures_per_hour: {value: 30, todo: "single-runway departure capacity, normal visibility"}
-  runway_departures_per_hour_lvp: {value: 15, todo: "departure capacity under LVP"}
+  runway_departures_per_hour: {value: 21, source: "Delhi, June 2024: 84 movements per hour at peak over four runways, 21 per runway (Construction World, 11 Jun 2024; Bangladesh Monitor, 8 Jun 2024)"}
+  runway_departures_per_hour_lvp: {value: 15, assumed: "no public figure for Delhi's capacity under low visibility procedures; sweep: runway"}
 weather:
   lvp: false
   alert_level: 0
-  wind_kt: {value: 10, todo: "surface wind for wind-limit rules (M7)"}
+  wind_kt: {value: 10, design: "calm reference weather; no family uses a wind limit"}
 planner:
   d_max: 60                   # bank-level recursion over visits plus the turnaround depth
   node_budget: 50000          # refinement nodes before planning gives up (bounds backtracking)

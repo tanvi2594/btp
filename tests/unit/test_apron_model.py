@@ -5,7 +5,6 @@ import itertools
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from nshtn.config import CalibrationError
 from nshtn.domains.apron.acdm import Departure, sequence
 from nshtn.domains.apron.config import load_apron
 from nshtn.domains.apron.domain import build_domain
@@ -17,15 +16,12 @@ LOADED = load_apron()
 CFG = LOADED.cfg
 
 
-def test_config_loads_with_placeholders_reported() -> None:
-    assert len(LOADED.todos) > 50
-    assert any(t.path.startswith("durations.") for t in LOADED.todos)
-    try:
-        load_apron(strict_calibration=True)
-    except CalibrationError:
-        pass
-    else:
-        raise AssertionError("strict calibration must refuse placeholders")
+def test_every_value_has_a_basis_and_no_placeholder_remains() -> None:
+    kinds = {t.kind for t in LOADED.todos}
+    assert kinds == {"source", "design", "assumed"}
+    assert load_apron(strict_calibration=True).cfg == LOADED.cfg
+    for t in LOADED.todos:  # an assumed value names the sensitivity sweep that covers it
+        assert t.todo and (t.kind != "assumed" or "sweep: " in t.todo), t.path
 
 
 BOOKKEEPING = {

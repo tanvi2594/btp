@@ -3,7 +3,7 @@
 # v0 halves the tail count for 10 stands.
 window_start: "06:00"
 window_end: "09:30"
-tails: {value: 15, todo: "v0 tail count (spec: 30 at full scale on 20 stands)"}
+tails: {value: 15, design: "half of a 30-tail bank for half of its stands; sweep: none (defines the instance)"}
 
 organisations: [AOC, H1, H2, FUEL, CAT, APT, ATC, MRO, CREW, SEC]
 
@@ -11,49 +11,49 @@ airlines:
   - id: FSC
     kind: full_service
     handler: H1
-    share: {value: 0.35, todo: "share of tails per airline"}
+    share: {value: 0.35, design: "one full-service, one low-cost, one regional and one foreign wide-body carrier"}
     type_mix: {A320N: 0.8, B788: 0.2}
-    international_share: {value: 0.3, todo: "share of international sectors"}
+    international_share: {value: 0.3, design: "more at the full-service carrier"}
   - id: LCC
     kind: low_cost
     handler: H2
-    share: {value: 0.35, todo: "share of tails per airline"}
+    share: {value: 0.35, design: "one full-service, one low-cost, one regional and one foreign wide-body carrier"}
     type_mix: {B38M: 0.6, A320N: 0.4}
-    international_share: {value: 0.1, todo: "share of international sectors"}
+    international_share: {value: 0.1, design: "more at the full-service carrier"}
   - id: REG
     kind: regional_turboprop
     handler: H2
-    share: {value: 0.2, todo: "share of tails per airline"}
+    share: {value: 0.2, design: "one full-service, one low-cost, one regional and one foreign wide-body carrier"}
     type_mix: {AT76: 1.0}
     international_share: 0.0
   - id: FWB
     kind: foreign_widebody
     handler: H1
-    share: {value: 0.1, todo: "share of tails per airline"}
+    share: {value: 0.1, design: "one full-service, one low-cost, one regional and one foreign wide-body carrier"}
     type_mix: {B788: 1.0}
     international_share: 1.0
 
 # movements of a tail at this airport inside the window (each sector is one movement here)
-movements_per_tail: {1: {value: 0.2, todo: "weight"}, 2: {value: 0.3, todo: "weight"}, 3: {value: 0.5, todo: "weight"}}
-overnight_share: {value: 0.4, todo: "share of tails parked overnight on a stand (first movement is a departure)"}
-first_arrival_s: {min: {value: 0, todo: "earliest first arrival after window start"}, max: {value: 5400, todo: "latest first arrival"}}
-first_departure_s: {min: {value: 1800, todo: "earliest departure of an overnight tail"}, max: {value: 7200, todo: "latest"}}
-away_s: {min: {value: 5400, todo: "time between a departure and the same tail's next arrival"}, max: {value: 9000, todo: "max"}}
+movements_per_tail: {1: {value: 0.2, design: "a morning bank: most tails fly two or three movements"}, 2: {value: 0.3, design: "a morning bank: most tails fly two or three movements"}, 3: {value: 0.5, design: "a morning bank: most tails fly two or three movements"}}
+overnight_share: {value: 0.4, design: "a morning bank starts with night-stopping aircraft"}
+first_arrival_s: {min: {value: 0, design: "arrivals spread over the first 90 minutes"}, max: {value: 5400, design: "arrivals spread over the first 90 minutes"}}
+first_departure_s: {min: {value: 1800, design: "the first wave leaves over 90 minutes"}, max: {value: 7200, design: "the first wave leaves over 90 minutes"}}
+away_s: {min: {value: 5400, design: "round trips of 1.5 to 2.5 hours"}, max: {value: 9000, design: "round trips of 1.5 to 2.5 hours"}}
 # Scheduled turnaround (STD - previous STA) by wake category; a lognormal through these
 # percentiles is sampled and floored at the minimum turn (and the plan's critical path).
 scheduled_turnaround_min:
   M: {p10: 25, p50: 45, p90: 80, source: "EUROCONTROL Standard Inputs for CBA v10.0.2 (Aug 2026), ch. 18, table 18.2: scheduled turnaround 2022, Medium, 10th/50th/90th percentile"}
   H: {p10: 60, p50: 90, p90: 150, source: "EUROCONTROL Standard Inputs for CBA v10.0.2 (Aug 2026), ch. 18, table 18.2: scheduled turnaround 2022, Heavy, 10th/50th/90th percentile"}
-taxi_in_s: {value: 300, todo: "taxi-in time for in-block estimate"}
-taxi_out_s: {value: 600, todo: "taxi-out time for TSAT and slot checks"}
-load_factor: {min: {value: 0.7, todo: "passenger load factor"}, max: {value: 0.95, todo: "max"}}
-bags_per_pax: {value: 0.8, todo: "checked bags per passenger"}
-ctot_share: {value: 0.2, todo: "share of departures carrying an ATFM slot"}
-ctot_offset_s: {min: {value: 0, todo: "CTOT later than TOBT plus taxi"}, max: {value: 900, todo: "max"}}
-prm_wchc_share: {value: 0.1, todo: "share of departures and arrivals with a WCHC passenger (PSM)"}
-licensed_engineers: {value: 3, todo: "licensed engineers on shift for releases and MEL work"}
+taxi_in_s: {value: 432, source: "EUROCONTROL Standard Inputs for Economic Analyses v10.0.2 (Aug 2026), table 38.1: mean taxi-in 7.2 min in 2022, airports above 150,000 movements"}
+taxi_out_s: {value: 846, source: "EUROCONTROL Standard Inputs for Economic Analyses v10.0.2 (Aug 2026), table 38.1: mean taxi-out 14.1 min in 2022, airports above 150,000 movements"}
+load_factor: {min: {value: 0.75, source: "IATA, 29 Jan 2026: domestic India 85.2 %, world 83.6 % in 2025; a range of +/-10 points around 85 %"}, max: {value: 0.95, source: "as min"}}
+bags_per_pax: {value: 0.8, assumed: "planning guides ask for a local survey (ACRP Report 25); sweep: other"}
+ctot_share: {value: 0.22, source: "EUROCONTROL Flash Briefing, week 36 of 2025: ATFM restrictions delayed 22 % of all flights (21 % in week 32)"}
+ctot_offset_s: {min: {value: 0, design: "slots up to 15 minutes after the planned take-off"}, max: {value: 900, design: "slots up to 15 minutes after the planned take-off"}}
+prm_wchc_share: {value: 0.1, assumed: "no published figure per flight; sweep: other"}
+licensed_engineers: {value: 3, design: "sweep: resources"}
 crew:
-  standby_airport: {value: 2, todo: "standby crews at the airport (short call-out)"}
-  standby_home: {value: 2, todo: "standby crews at home (long call-out)"}
-  offblock_margin_s: {min: {value: 3600, todo: "latest allowed off-block after STD, from FDP limits"}, max: {value: 14400, todo: "max"}}
-  cat3b_share: {value: 0.7, todo: "share of crews with both pilots CAT IIIB qualified"}
+  standby_airport: {value: 2, design: "sweep: resources"}
+  standby_home: {value: 2, design: "sweep: resources"}
+  offblock_margin_s: {min: {value: 3600, design: "duty margins of one to four hours"}, max: {value: 14400, design: "duty margins of one to four hours"}}
+  cat3b_share: {value: 0.7, design: "most crews qualified, so that low visibility restricts some flights"}

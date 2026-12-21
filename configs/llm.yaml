@@ -15,4 +15,5 @@ prompt:
   max_actions: 20          # action schemas shown, nearest to the goal first
   max_facts: 120           # state facts shown
   max_objects_per_type: 12
-log_dir: runs/llm_logs     # every prompt and answer, JSONL (the key is never logged)
+log_dir: runs/v33/llm_logs # every prompt and answer, JSONL (the key is never logged)
+cache_dir: runs/v33/llm_cache # every answer, by model and exact question: campaigns resume and replay without the network

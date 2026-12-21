@@ -64,18 +64,19 @@ class LinearPolicy:
 
     # ---- per step --------------------------------------------------------------------
 
-    def probs(self, feats: Sequence[np.ndarray]) -> np.ndarray:
-        return _softmax(_logits(self.w, feats))
+    def probs(self, feats: Sequence[np.ndarray], temperature: float = 1.0) -> np.ndarray:
+        return _softmax(_logits(self.w, feats) / temperature)
 
-    def step_logp(self, step: Step) -> float:
-        return float(np.log(self.probs(step.feats)[step.chosen] + 1e-300))
+    def step_logp(self, step: Step, temperature: float = 1.0) -> float:
+        return float(np.log(self.probs(step.feats, temperature)[step.chosen] + 1e-300))
 
     def traj_logp(self, traj: Trajectory) -> float:
         return sum(self.step_logp(s) for s in traj.steps)
 
-    def add_grad(self, grad: np.ndarray, step: Step, scale: float) -> None:
-        """grad += scale * d log pi(chosen) / dw = scale * (phi(chosen) - E_pi[phi])."""
-        p = self.probs(step.feats)
+    def add_grad(self, grad: np.ndarray, step: Step, scale: float, temperature: float = 1.0) -> None:
+        """grad += scale * d log pi(chosen) / dw = scale / temperature * (phi(chosen) - E_pi[phi])."""
+        p = self.probs(step.feats, temperature)
+        scale /= temperature
         np.add.at(grad, step.feats[step.chosen], scale)
         for f, pi in zip(step.feats, p, strict=True):
             if pi > 1e-12:
@@ -104,7 +105,7 @@ class LinearPolicy:
                 feats.append(fz.stop_features(info, state, prefix, unmet))
             if not feats:
                 break
-            p = _softmax(_logits(self.w, feats) / max(temperature, 1e-6))
+            p = self.probs(feats, temperature)
             i = int(np.argmax(p)) if greedy or rng is None else int(rng.choice(len(p), p=p))
             steps.append(Step(feats, i, float(np.log(p[i] + 1e-300))))
             if stop_ok and i == len(feats) - 1:

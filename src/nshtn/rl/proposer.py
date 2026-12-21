@@ -21,9 +21,17 @@ from nshtn.rl.policy import LinearPolicy
 class RLProposer:
     name = "rl"
 
-    def __init__(self, policy: LinearPolicy, domain: Domain, per_call: int = 4, seed: int = 0, max_tries: int = 40):
+    def __init__(
+        self,
+        policy: LinearPolicy,
+        domain: Domain,
+        per_call: int = 4,
+        seed: int = 0,
+        max_tries: int = 40,
+        featurizer: Featurizer | None = None,
+    ) -> None:
         self.policy = policy
-        self.fz = Featurizer(domain)
+        self.fz = featurizer or Featurizer(domain)
         self.per_call = per_call
         self.rng = np.random.default_rng(seed)
         self.max_tries = max_tries

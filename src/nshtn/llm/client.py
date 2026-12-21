@@ -44,6 +44,7 @@ class LLMSettings(FrozenModel):
     prompt: PromptLimits = PromptLimits()
     rag: Any = None  # nshtn.llm.rag.RagSettings (validated by the proposer; kept loose to avoid a cycle)
     log_dir: str = "runs/llm_logs"
+    cache_dir: str | None = None  # stored answers (nshtn.llm.cache): resumable campaigns, exact replay
 
 
 def load_llm_settings(path: Path | None = None) -> LLMSettings:
@@ -60,6 +61,10 @@ class LLMFormatError(RuntimeError):
 
 class LLMUnavailableError(RuntimeError):
     """The endpoint could not be reached or kept refusing (rate limits, outages)."""
+
+
+class DailyQuotaError(LLMUnavailableError):
+    """The endpoint's daily quota is spent: nothing more can be asked today."""
 
 
 def api_key(name: str) -> str:
@@ -149,8 +154,8 @@ class OpenAICompatibleClient:
                     body["max_tokens"] = fitted
                     data = json.dumps(body).encode("utf-8")
                     continue
-                if exc.code == 429 and "per day" in text:
-                    raise LLMUnavailableError(last_error) from None  # the daily quota is spent: no point waiting
+                if exc.code == 429 and ("per day" in text or "(RPD)" in text or "(TPD)" in text):
+                    raise DailyQuotaError(last_error) from None  # the daily quota is spent: no point waiting
                 if exc.code == 429 or exc.code >= 500:
                     hint = re.search(r"try again in ([0-9.]+)s", text)
                     wait = float(hint.group(1)) + 1.0 if hint else float(exc.headers.get("retry-after") or delay)

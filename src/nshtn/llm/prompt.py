@@ -105,8 +105,9 @@ def _focus_objects(ctx: GapContext) -> set[str]:
     focus = {x for x in ctx.task.args if x in state.objects}
     for values in ctx.extra.get("focus", {}).values():
         focus |= set(values)
+    near = frozenset(focus)  # one step away only: growing the set while reading it depended on the order of a set
     for atom in state.facts:
-        if any(x in focus for x in atom[1:]) and atom[0] in ("unit_attached", "assigned_stand", "crew_assigned"):
+        if any(x in near for x in atom[1:]) and atom[0] in ("unit_attached", "assigned_stand", "crew_assigned"):
             focus |= set(atom[1:])
     return focus
 
@@ -170,13 +171,15 @@ def build_messages(
     feedback: list[Rejection],
     limits: PromptLimits,
     retrieval: Retrieval | None = None,
+    system: str = SYSTEM,
 ) -> list[dict[str, str]]:
     memory_lines: list[str] = []
     procedure_lines: list[str] = []
     if retrieval is not None:
         memory_lines, must = retrieval.memory_section(ctx)
-        procedure_lines = retrieval.procedure_section(ctx)
-        actions = retrieval.rerank(ctx, select_actions(ctx, 10_000), limits.max_actions, must)
+        ranked = select_actions(ctx, 10_000)
+        procedure_lines = retrieval.procedure_section(ctx, ranked)
+        actions = retrieval.rerank(ctx, ranked, limits.max_actions, must)
     else:
         actions = select_actions(ctx, limits.max_actions)
     objects = select_objects(ctx, actions, limits.max_objects_per_type)
@@ -189,10 +192,11 @@ def build_messages(
         "PARENT TASKS: " + (" > ".join(t.id for t in ctx.parent_chain) or "-"),
         "WHY THE ENCODED METHODS FAILED:",
         *tried,
-        "SYMBOLIC RECOVERY ALREADY TRIED (all failed):",
-        *rungs,
+        *(["SYMBOLIC RECOVERY ALREADY TRIED (all failed):", *rungs] if rungs else []),
         "CURRENT STATE (relevant facts):",
         *(f"- {f}" for f in facts),
+        "NUMERIC CONDITIONS:",
+        *(f"- {n}" for n in ctx.domain.numeric_text(ctx.state, ctx.task.args) or ["(nothing unusual)"]),
         "OBJECTS (by type):",
         *(f"- {t}: {', '.join(objs) if objs else '(none)'}" for t, objs in objects.items()),
         "PERMITTED ACTIONS:",
@@ -205,6 +209,6 @@ def build_messages(
         sections += ["EARLIER PROPOSALS WERE REJECTED:", *(f"- {r.feedback()}" for r in feedback)]
     sections.append(f'Answer with the JSON object only; use "task_id": {json.dumps(ctx.task.id)}.')
     return [
-        {"role": "system", "content": SYSTEM.format(k=ctx.k_max)},
+        {"role": "system", "content": system.format(k=ctx.k_max)},
         {"role": "user", "content": "\n".join(sections)},
     ]

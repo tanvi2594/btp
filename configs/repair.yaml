@@ -3,13 +3,14 @@ k_max: 4                  # actions per repair (spec: "1 to 4 actions")
 closure_depth: 4          # relevance closure depth
 search:                   # ladder rung 4: bounded best-first search over C(t)
   node_budget: 5000
-  wall_s: 10.0
+  wall_s: null              # no wall-clock cap: runs repeat exactly
 validate_per_rung: 5      # search solutions validated before rung 4 gives up
 attempts_per_level: 4     # proposer attempts per escalation level
 levels: 3                 # the task, its parent, its grandparent
 samples: 1                # proposals per attempt (K)
 max_repairs: 20           # repairs per episode before stopping
 reference:                # exhaustive reference proposer: whole library, large budget
-  node_budget: 200000
-  wall_s: 600.0          # an oracle: each candidate it tries pays for a full check-10 replan
+  node_budget: 20000
+  wall_s: null
+  max_validated: 40      # an oracle: each candidate it tries pays for a full check-10 replan
 check9: true              # grounding in the domain's procedure corpus (RAG-3), where it has one

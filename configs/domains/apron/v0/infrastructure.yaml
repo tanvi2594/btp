@@ -4,7 +4,7 @@
 # narrow-bodies on B3L and B3R; B3W is an overlay of B3L and B3R, not a 7th stand.
 # This is a planning benchmark, not a real airport layout.
 
-geometry_calibrated: {value: false, todo: "stand layout and road graph are synthetic; replace with a measured sector if one becomes available"}
+geometry_calibrated: {value: false, design: "a synthetic sector: 10 stands with the clearances of their ICAO code letters; no measured layout is public"}
 
 stands:
   - {id: A1,  pier: A, kind: contact, max_code: C, bridge: single, hydrant: true,  gpu: true,  pca: true,  taxilane: TL1, road_node: NA1}

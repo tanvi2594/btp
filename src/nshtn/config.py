@@ -1,9 +1,17 @@
-"""YAML config loading with explicit calibration placeholders.
+"""YAML config loading with the provenance of every value.
 
-Every domain number lives in YAML. A value the spec does not give is written as
-``{value: ..., todo: "..."}``; the loader substitutes the value, records the path and
-the TODO text, and can refuse to load while any placeholder remains
-(``strict_calibration``). Configs are validated into pydantic v2 models.
+Every domain number lives in YAML. A value written as ``{value: ..., <basis>: "..."}`` says
+where it comes from:
+
+- ``source``: measured or published data, with the reference;
+- ``design``: a choice of the experiment (how many tails, which equipment a fault hits),
+  which has no true value to look up, with the reason;
+- ``assumed``: an empirical quantity for which no public figure was found; the text names
+  the sensitivity sweep that covers it (``scripts/sensitivity.py``);
+- ``todo``: an unresolved placeholder.
+
+The loader substitutes the value and records its path and basis. ``strict_calibration``
+refuses to load while a ``todo`` remains. Configs are validated into pydantic v2 models.
 """
 
 from __future__ import annotations
@@ -17,7 +25,7 @@ from pydantic import BaseModel, ConfigDict
 
 T = TypeVar("T", bound=BaseModel)
 
-PLACEHOLDER_KEYS = frozenset({"value", "todo"})
+BASES = ("source", "design", "assumed", "todo")
 
 
 class FrozenModel(BaseModel):
@@ -32,9 +40,12 @@ class CalibrationError(ValueError):
 
 @dataclass(frozen=True)
 class Todo:
+    """A value and its basis (``kind``: source, design, assumed or todo)."""
+
     path: str
     value: Any
     todo: str
+    kind: str = "todo"
 
 
 @dataclass(frozen=True)
@@ -44,14 +55,18 @@ class Loaded(Generic[T]):
     source: Path | None = None
 
 
-def _is_placeholder(node: Any) -> bool:
-    return isinstance(node, dict) and set(node) == PLACEHOLDER_KEYS
+def _basis(node: Any) -> str | None:
+    """The basis of a ``{value, <basis>}`` mapping, or None for any other node."""
+    if isinstance(node, dict) and "value" in node and len(node) == 2:
+        return next((b for b in BASES if b in node), None)
+    return None
 
 
 def resolve_placeholders(node: Any, path: str = "") -> tuple[Any, list[Todo]]:
-    """Replace every ``{value, todo}`` mapping by its value; return the TODO list."""
-    if _is_placeholder(node):
-        return node["value"], [Todo(path or "<root>", node["value"], str(node["todo"]))]
+    """Replace every ``{value, <basis>}`` mapping by its value; return their provenance."""
+    basis = _basis(node)
+    if basis is not None:
+        return node["value"], [Todo(path or "<root>", node["value"], str(node[basis]), basis)]
     todos: list[Todo] = []
     if isinstance(node, dict):
         out: dict[Any, Any] = {}
@@ -78,9 +93,10 @@ def load_config(path: Path | str, model: type[T], *, strict_calibration: bool = 
     """Load ``path`` into ``model``; placeholders are resolved and reported."""
     source = Path(path)
     raw, todos = resolve_placeholders(load_yaml(source))
-    if strict_calibration and todos:
-        listed = "; ".join(f"{t.path}: {t.todo}" for t in todos)
-        raise CalibrationError(f"{source}: {len(todos)} uncalibrated placeholder(s): {listed}")
+    open_ = [t for t in todos if t.kind == "todo"]
+    if strict_calibration and open_:
+        listed = "; ".join(f"{t.path}: {t.todo}" for t in open_)
+        raise CalibrationError(f"{source}: {len(open_)} uncalibrated placeholder(s): {listed}")
     return Loaded(cfg=model.model_validate(raw), todos=tuple(todos), source=source)
 
 
@@ -89,5 +105,5 @@ def todo_report(*loaded: Loaded[Any]) -> list[str]:
     lines: list[str] = []
     for item in loaded:
         prefix = f"{item.source}:" if item.source else ""
-        lines.extend(f"{prefix}{t.path} = {t.value!r}  # TODO {t.todo}" for t in item.todos)
+        lines.extend(f"{prefix}{t.path} = {t.value!r}  # TODO {t.todo}" for t in item.todos if t.kind == "todo")
     return lines

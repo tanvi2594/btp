@@ -328,10 +328,14 @@ def c9_tsat(state: State, act: GroundAction | None, ctx: RuleContext) -> str | N
 @RULES.rule("C10", checks=(8,), temporal=True)
 def c10_offblock_deadline(state: State, act: GroundAction | None, ctx: RuleContext) -> str | None:
     """Off-block deadline. Dynamic controllability is checked by validator check 8 (M3);
-    holdover applies only in the cold-station profile (not in v0)."""
+    holdover applies only in the cold-station profile (not in v0). A flight whose deadline
+    was given up has failed already (it is counted so); it leaves late rather than hold the
+    stand, so the rule no longer applies to it."""
     if act is None or act.name != "pushback":
         return None
     visit = act.args[0]
+    if state.fluent("c10_waived", visit):
+        return None
     deadline = _num(state, "offblock_deadline", visit)
     if deadline is not None and state.time > deadline:
         return f"{visit}: past its off-block deadline"

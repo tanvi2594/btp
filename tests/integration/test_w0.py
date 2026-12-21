@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import re
+from pathlib import Path
+
 import pytest
 
 from nshtn.config import CalibrationError
@@ -52,7 +55,14 @@ def test_same_seed_same_trace_hash() -> None:
     assert first.trace_hash() != other.trace_hash()
 
 
-def test_placeholders_are_reported_and_block_strict_runs() -> None:
-    assert len(gen.load().todos) > 0
+def test_every_value_has_a_basis_and_an_open_one_blocks_strict_runs(tmp_path: Path) -> None:
+    shipped = gen.load(strict_calibration=True)  # no open placeholder is left in the repository
+    assert shipped.todos and {t.kind for t in shipped.todos} <= {"source", "design", "assumed"}
+    text = (domain_config_dir("warehouse") / "warehouse.yaml").read_text(encoding="utf-8")
+    opened = re.sub(r"(design|assumed): ", "todo: ", text, count=1)
+    assert opened != text
+    path = tmp_path / "warehouse.yaml"
+    path.write_text(opened, encoding="utf-8")
+    assert any(t.kind == "todo" for t in gen.load(path).todos)
     with pytest.raises(CalibrationError):
-        gen.load(strict_calibration=True)
+        gen.load(path, strict_calibration=True)

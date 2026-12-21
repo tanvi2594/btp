@@ -14,7 +14,8 @@ from nshtn.repair.validator import CheckFn, ValidatorConfig
 
 class Budget(FrozenModel):
     node_budget: int
-    wall_s: float
+    wall_s: float | None = None  # wall-clock cap (None: node budget only, deterministic)
+    max_validated: int = 50  # goal-reaching sequences checked before the search gives up
 
 
 class RepairSettings(FrozenModel):
@@ -58,7 +59,12 @@ class RepairSettings(FrozenModel):
         )
 
     def reference_search(self) -> SearchConfig:
-        return SearchConfig(max_len=self.k_max, node_budget=self.reference.node_budget, wall_s=self.reference.wall_s)
+        return SearchConfig(
+            max_len=self.k_max,
+            node_budget=self.reference.node_budget,
+            wall_s=self.reference.wall_s,
+            max_solutions=self.reference.max_validated,
+        )
 
 
 def load_repair_settings(path: Path | None = None) -> RepairSettings:

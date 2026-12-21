@@ -76,7 +76,7 @@ class ScheduleSpec:
 class SolverParams:
     seed: int = 0
     deterministic_time: float = 10.0
-    max_wall_s: float = 120.0
+    max_wall_s: float | None = None  # wall-clock cap; None: only the deterministic limit, so runs repeat exactly
 
 
 @dataclass(frozen=True)
@@ -104,7 +104,11 @@ TravelFn = Callable[[str, str], int]
 DEFAULT_PARAMS = SolverParams()
 
 
-def solve(spec: ScheduleSpec, travel: TravelFn, params: SolverParams = DEFAULT_PARAMS) -> Schedule:
+def solve(
+    spec: ScheduleSpec, travel: TravelFn, params: SolverParams = DEFAULT_PARAMS, warm: Schedule | None = None
+) -> Schedule:
+    """``warm``: a complete schedule to start the search from (a greedy dispatch). It only
+    guides the search: the result is never worse than what the limit allows from it."""
     m = cp_model.CpModel()
     lo_all = spec.now
     start: dict[int, cp_model.IntVar] = {}
@@ -138,6 +142,7 @@ def solve(spec: ScheduleSpec, travel: TravelFn, params: SolverParams = DEFAULT_P
     # unit spans
     unit_by_span = {sp.id: spec.fixed_unit.get(sp.id, sp.unit) for sp in spec.spans}
     assign: dict[tuple[str, str], cp_model.IntVar] = {}
+    orders: list[tuple[cp_model.IntVar, int, int]] = []  # (variable, first step if true, first step if false)
     by_unit: dict[str, list[SpanSpec]] = {}
     for sp in spec.spans:
         options = (spec.fixed_unit[sp.id],) if sp.id in spec.fixed_unit else sp.candidates
@@ -160,6 +165,7 @@ def solve(spec: ScheduleSpec, travel: TravelFn, params: SolverParams = DEFAULT_P
                     m.add_bool_or([xa.negated(), xb.negated()])
                     continue
                 order = m.new_bool_var(f"o[{a.id},{b.id},{u}]")
+                orders.append((order, a.first, b.first))
                 m.add(start[b.first] >= end[a.last] + travel(a.location, b.location)).only_enforce_if([xa, xb, order])
                 m.add(start[a.first] >= end[b.last] + travel(b.location, a.location)).only_enforce_if(
                     [xa, xb, order.negated()]
@@ -167,14 +173,17 @@ def solve(spec: ScheduleSpec, travel: TravelFn, params: SolverParams = DEFAULT_P
 
     for k, (w1, w2) in enumerate(spec.exclusions):
         order = m.new_bool_var(f"ex{k}")
+        orders.append((order, w1.first, w2.first))
         m.add(start[w2.first] >= end[w1.last]).only_enforce_if(order)
         m.add(start[w1.first] >= end[w2.last]).only_enforce_if(order.negated())
 
     late_terms = []
+    late_of: dict[int, cp_model.IntVar] = {}
     for i, (target, weight) in spec.targets.items():
         late = m.new_int_var(0, spec.horizon, f"late{i}")
         m.add(late >= start[i] - target)
         late_terms.append(weight * late)
+        late_of[i] = late
     # lateness first; the target steps' starts break ties. Summing every start instead
     # made optimality very hard to prove (95 s on one v0 bank) for no benefit: the
     # engine dispatches as early as the chosen orders allow anyway.
@@ -185,23 +194,38 @@ def solve(spec: ScheduleSpec, travel: TravelFn, params: SolverParams = DEFAULT_P
     big = scale * (1 + sum(w for _, w in spec.targets.values())) * (spec.horizon + 1) + 1
     m.minimize(big * sum(over.values()) + lateness)
 
-    # hints: earliest starts ignoring units, and the planner's units
-    for i, t in earliest_starts(spec).items():
-        if i not in spec.fixed_start:
-            m.add_hint(start[i], t)
-    for (sp_id, u), x in assign.items():
-        m.add_hint(x, 1 if u == unit_by_span[sp_id] else 0)
+    if warm is not None and warm.ok:  # hints: a complete schedule
+        for i in spec.steps:
+            if i not in spec.fixed_start:
+                m.add_hint(start[i], warm.start[i])
+        for (sp_id, u), x in assign.items():
+            m.add_hint(x, 1 if u == warm.unit_of.get(sp_id) else 0)
+        for var, i, j in orders:
+            m.add_hint(var, 1 if (warm.start[i], i) <= (warm.start[j], j) else 0)
+        for i, var in over.items():
+            m.add_hint(var, max(0, warm.start[i] - spec.deadlines[i]))
+        for i, var in late_of.items():
+            m.add_hint(var, max(0, warm.start[i] - spec.targets[i][0]))
+    else:  # hints: earliest starts ignoring units, and the planner's units
+        for i, t in earliest_starts(spec).items():
+            if i not in spec.fixed_start:
+                m.add_hint(start[i], t)
+        for (sp_id, u), x in assign.items():
+            m.add_hint(x, 1 if u == unit_by_span[sp_id] else 0)
 
     solver = cp_model.CpSolver()
     solver.parameters.num_workers = 1
     solver.parameters.random_seed = params.seed
     solver.parameters.max_deterministic_time = params.deterministic_time
-    solver.parameters.max_time_in_seconds = params.max_wall_s
+    if params.max_wall_s is not None:
+        solver.parameters.max_time_in_seconds = params.max_wall_s
     t0 = time.perf_counter()
     status = solver.solve(m)
     wall = (time.perf_counter() - t0) * 1000
     name = solver.status_name(status)
-    hit_wall = solver.wall_time >= 0.99 * params.max_wall_s and status != cp_model.OPTIMAL
+    hit_wall = (
+        params.max_wall_s is not None and solver.wall_time >= 0.99 * params.max_wall_s and status != cp_model.OPTIMAL
+    )
     if status not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
         return Schedule(status=name, wall_ms=wall, hit_wall_limit=hit_wall)
     unit_of = {sp_id: u for (sp_id, u), x in assign.items() if solver.value(x)}
@@ -309,6 +333,18 @@ def _topological(steps: Iterable[int], preds: dict[int, list[tuple[int, int]]]) 
     if len(order) < len(indegree):
         raise ValueError("the precedence constraints of the plan form a cycle")
     return order
+
+
+def orderable(spec: ScheduleSpec) -> bool:
+    """Whether the precedence constraints leave an order at all (no cycle)."""
+    preds: dict[int, list[tuple[int, int]]] = {i: [] for i in spec.steps}
+    for i, j, lag in spec.edges:
+        preds[j].append((i, lag))
+    try:
+        _topological(spec.steps, preds)
+    except ValueError:
+        return False
+    return True
 
 
 def earliest_starts(spec: ScheduleSpec) -> dict[int, int]:

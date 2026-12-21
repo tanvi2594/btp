@@ -2,20 +2,20 @@
 # every threshold is here.
 c1:
   # fleets whose units may not stand in the fuelling hazard zone while fuel flows
-  unauthorised_fleets: {value: [catering_highlift, apron_bus], todo: "list of equipment barred from the hazard zone; refine with the servicing layout in M7"}
+  unauthorised_fleets: {value: [catering_highlift, apron_bus], design: "equipment kept out of the hazard zone while fuel flows"}
 c3:
-  lmc_limit_pax: {value: 5, todo: "last-minute-change limit in passengers before a new load sheet is required"}
+  lmc_limit_pax: {value: 5, design: "operators set this limit in their manuals (UK CAA, Last minute changes; CAP 1008)"}
 c6:
   # synthetic MEL items known to the model; all deferrable with an (M) procedure in v0
-  deferrable_items: {value: [autoland, apu, pack], todo: "synthetic MEL catalogue: items, categories, (M)/(O) procedures"}
+  deferrable_items: {value: [autoland, apu, pack], design: "a synthetic catalogue of three items, one per kind of restriction"}
 c7:
-  stand_buffer_s: {value: 600, todo: "minimum gap between one aircraft leaving a stand and the next arriving"}
+  stand_buffer_s: {value: 600, assumed: "set by each airport; no published figure for Delhi; sweep: stand_buffer"}
 c8:
-  top_alert_level: {value: 3, todo: "number of thunderstorm alert levels; the top one suspends outdoor work"}
+  top_alert_level: {value: 3, design: "levels 0 to 3; the top one suspends outdoor work"}
 c9:
-  tsat_before_s: {value: 300, todo: "start-up may be requested this long before TSAT"}
-  tsat_after_s: {value: 300, todo: "and this long after TSAT"}
-  ctot_before_s: {value: 300, todo: "slot tolerance before CTOT"}
-  ctot_after_s: {value: 600, todo: "slot tolerance after CTOT"}
+  tsat_before_s: {value: 300, source: "Airport CDM Munich, cockpit crew flyer: start-up clearance within TSAT +/-5 min; EUROCONTROL-SPEC-198 (draft, 2024), milestone 14; DGCA: start-up approval valid for five minutes"}
+  tsat_after_s: {value: 300, source: "as tsat_before_s"}
+  ctot_before_s: {value: 300, source: "EUROCONTROL ATFCM Operations Manual, wave 2.1 (4 Nov 2025): slot tolerance window, default -5/+10 min"}
+  ctot_after_s: {value: 600, source: "as ctot_before_s"}
 c10:
-  max_offblock_delay_s: {value: 3600, todo: "latest off-block after TOBT before the flight counts as failed in the episode"}
+  max_offblock_delay_s: {value: 3600, assumed: "the delay after which a flight counts as failed; a threshold of the evaluation; sweep: deadline"}

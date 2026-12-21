@@ -2,16 +2,22 @@
 
 They read the same :class:`ScheduleSpec` and return the same :class:`Schedule` as
 :func:`nshtn.schedule.cpsat.solve`, so the engine, the repair loop and the validator run
-unchanged on top of them. Both build the schedule in time order, as a ramp desk without a
+unchanged on top of them. They build the schedule in time order, as a ramp desk without a
 planning tool dispatches: the step that can start earliest is placed next, as early as its
-predecessors, its release time, its units and the exclusions allow. Neither optimises, and
-neither considers targets or deadlines (a missed deadline is reported as by CP-SAT).
+predecessors, its release time, its units and the exclusions allow. None of them optimises;
+``fcfs`` and ``planner`` ignore targets and deadlines, ``jit`` orders by them (a missed
+deadline is reported as by CP-SAT).
 
 - ``fcfs`` (first come, first served): a unit request (the positioning step of a span)
   takes, among the compatible units no other aircraft holds, the one that can reach the
   aircraft first; requests competing for a unit are served in the order they were made.
 - ``planner``: every span keeps the unit the HTN planner (or the last repair) chose; each
   unit serves its aircraft in the order of their requests.
+- ``jit`` (deadline-aware): TOBT-ordered, just-in-time dispatch. Every step has a latest
+  start, computed backwards from the TOBTs through the plan's edges; a unit is requested
+  only ``jit_margin_s`` before its latest start, and requests competing for a unit are
+  served in order of latest start (least slack first). Units are chosen as by ``fcfs``.
+  The order this gives is then executed as early as it allows, as for every method.
 
 The model is the CP-SAT model's: a unit is held from its positioning step to its release
 step and travels between aircraft at road speed; two spans of one aircraft whose step
@@ -39,14 +45,34 @@ from collections.abc import Sequence
 
 from nshtn.schedule.cpsat import Schedule, ScheduleSpec, SpanSpec, TravelFn, Window, _topological, left_shift
 
-METHODS = ("fcfs", "planner")
+METHODS = ("fcfs", "planner", "jit")
 
 
 def _interleave(a: SpanSpec, b: SpanSpec) -> bool:
     return a.first < b.first < a.last or b.first < a.first < b.last
 
 
-def dispatch(spec: ScheduleSpec, travel: TravelFn, method: str = "fcfs") -> Schedule:
+def latest_starts(spec: ScheduleSpec) -> dict[int, int]:
+    """Latest start of every step that still meets every target it leads to (backwards
+    through the edges, ignoring units); steps that lead to no target are left out."""
+    steps = set(spec.steps)
+    succ: dict[int, list[tuple[int, int]]] = {}
+    preds: dict[int, list[tuple[int, int]]] = {j: [] for j in steps}
+    for i, j, lag in spec.edges:
+        if i in steps and j in steps:
+            succ.setdefault(i, []).append((j, lag))
+            preds[j].append((i, lag))
+    latest: dict[int, int] = {}
+    for i in reversed(_topological(steps, preds)):
+        options = [latest[j] - lag - spec.durations[i] for j, lag in succ.get(i, []) if j in latest]
+        if i in spec.targets:
+            options.append(spec.targets[i][0])
+        if options:
+            latest[i] = min(options)
+    return latest
+
+
+def dispatch(spec: ScheduleSpec, travel: TravelFn, method: str = "fcfs", jit_margin_s: int = 600) -> Schedule:
     if method not in METHODS:
         raise ValueError(f"unknown dispatch method {method!r}; expected one of {METHODS}")
     t0 = time.perf_counter()
@@ -115,6 +141,8 @@ def dispatch(spec: ScheduleSpec, travel: TravelFn, method: str = "fcfs") -> Sche
     end: dict[int, int] = {}
     unit_of: dict[str, str] = {}
 
+    latest = latest_starts(spec) if method == "jit" else {}
+
     def arrival(u: str, location: str) -> int:
         """When unit u can be at ``location``: from where it is now (as CP-SAT bounds every
         span of the unit) and, if it served an aircraft in this schedule, from there."""
@@ -129,6 +157,8 @@ def dispatch(spec: ScheduleSpec, travel: TravelFn, method: str = "fcfs") -> Sche
         t = max(spec.now, spec.releases.get(j, spec.now))
         for i, lag in preds[j]:
             t = max(t, end[i] + lag)
+        if j in latest and j in first_of:  # just in time: ask for the unit close to its latest start
+            t = max(t, latest[j] - jit_margin_s)
         return t
 
     def choose(sp: SpanSpec, t: int, taken: dict[str, str]) -> tuple[int, str] | None:
@@ -179,7 +209,8 @@ def dispatch(spec: ScheduleSpec, travel: TravelFn, method: str = "fcfs") -> Sche
     def rank(j: int, at: int) -> tuple[int, int, int, int]:
         """Started steps first; then by start time; among equal starts, the earlier request."""
         fixed = j in spec.fixed_start
-        return (at, 0 if fixed else 1, spec.fixed_start[j] if fixed else request_time(j), j)
+        order = spec.fixed_start[j] if fixed else latest.get(j, spec.horizon) if latest else request_time(j)
+        return (at, 0 if fixed else 1, order, j)
 
     def push(j: int) -> None:
         f = feasible(j)

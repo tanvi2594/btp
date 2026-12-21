@@ -45,7 +45,7 @@ Accept = Callable[[list[GroundAction]], bool]  # True stops the search (e.g. an 
 class SearchConfig:
     max_len: int = 4
     node_budget: int = 20_000
-    wall_s: float = 10.0
+    wall_s: float | None = None  # wall-clock cap; None (the default): only the node budget, so runs repeat exactly
     max_solutions: int = 50
     max_free_enum: int = 64  # objects tried for a parameter no precondition binds
     prune: bool = True  # typed goal-regression pruning, with an unpruned retry
@@ -298,7 +298,7 @@ def search_repairs(
         rest = SearchConfig(
             max_len=cfg.max_len,
             node_budget=max(1, cfg.node_budget - pruned.nodes),
-            wall_s=max(0.1, cfg.wall_s - pruned.wall_ms / 1000),
+            wall_s=None if cfg.wall_s is None else max(0.1, cfg.wall_s - pruned.wall_ms / 1000),
             max_solutions=cfg.max_solutions,
             max_free_enum=cfg.max_free_enum,
             prune=False,
@@ -333,7 +333,7 @@ def _search(
     queue: list[tuple[int, int, int, State, tuple[GroundAction, ...]]] = [(unmet(state), 0, 0, state, ())]
     seen = {start_key}
     while queue:
-        if result.nodes >= cfg.node_budget or time.perf_counter() - t0 > cfg.wall_s:
+        if result.nodes >= cfg.node_budget or (cfg.wall_s is not None and time.perf_counter() - t0 > cfg.wall_s):
             result.budget_hit = True
             break
         h, length, _, s, seq = heapq.heappop(queue)

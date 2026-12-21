@@ -31,16 +31,15 @@ abstract: >-
   in which such a gap is filled by a local repair of one to four actions, admitted only by an ordered
   ten-check validator that protects completed work and checks the task's goal, the schedule's deadlines, the
   procedures in force and the rest of the plan. Proposers are tried in order of cost (encoded methods,
-  methods compiled from admitted repairs, rescheduling, focused bounded search), and an LLM is consulted
-  only with a certificate that these failed. Its verdicts also train a compact repair
-  policy (behaviour cloning, DPO, GRPO) that replaces the LLM on recurring gaps. On a calibrated
-  airport-turnaround domain with ten disruption families, a paired
-  campaign on 200 fresh episodes completed 44% with symbolic local repair, against 8% for static
-  execution and 16% for full replanning, and 54% with the learned policy, which got 74% of the scheduled
-  departures out against 17% without recovery. Without validation the same policy completed 42%, and 84% of
-  its unchecked proposals would have been rejected. A quarter of the gaps reached the LLM, and 4% once
-  learned methods were installed; no admitted repair broke a rule. Classical A* and greedy best-first
-  planners planned no bank and repaired 9 of 48 gaps, against 36 to 45 for our proposers.
+  methods compiled from admitted repairs, rescheduling, focused bounded search), and a learned policy or an
+  LLM is consulted only with a certificate that these failed. On an airport-turnaround domain with
+  documented parameters and ten disruption families, the system got 95% of the scheduled flights out
+  in time on 199 fresh disrupted banks, against 26% for full replanning and 16%
+  without recovery, and no admitted repair broke a rule. The symbolic rungs left 20% of
+  the method gaps open. On those banks an open-weight LLM with retrieval completed
+  38 of 39, and a compact policy trained from the
+  validator's verdicts 38 without any call. State-space planners, Fast Downward among them, planned at most one aircraft of the bank; a mature HTN planner given the same methods planned the whole bank. The same core
+  ran a laboratory and a warehouse unchanged.
 keywords:
   - Hierarchical task network planning
   - Plan repair

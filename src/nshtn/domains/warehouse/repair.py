@@ -87,7 +87,7 @@ def actions_v4(cfg: WarehouseConfig, guards: bool = True) -> list[ActionSchema]:
     base = {a.name: a for a in actions(cfg)}
     base["pick"] = dataclasses.replace(base["pick"], pre=(*base["pick"].pre, pos("reachable", "?l")))
     base["dispatch"] = dataclasses.replace(base["dispatch"], pre=(*base["dispatch"].pre, pos("label_ok", "?o")))
-    slow = DurationSpec(median_s=240)
+    slow = DurationSpec(dist="lognormal", median_s=240, sigma=0.3, contingent=True)  # by hand; assumed
     extra = [
         ActionSchema(
             "hand_carry",
@@ -435,9 +435,7 @@ def _repair_loop(
 ) -> None:
     validator = Validator()
     lcfg = LadderConfig(symmetric_types=("worker",))
-    proposer = (
-        ReferenceProposer(SearchConfig(node_budget=50_000, wall_s=20.0), ("worker",)) if arm == "v3_reference" else None
-    )
+    proposer = ReferenceProposer(SearchConfig(node_budget=50_000), ("worker",)) if arm == "v3_reference" else None
     injector = FaultInjector(undo_step=_undo_step)
     pinned: list[FixedRepair] = []
     for _ in range(MAX_GAPS):
@@ -541,6 +539,6 @@ def _naive_repair(
         closure,
         focus=site.focus(task),
         symmetric_types=("worker",),
-        cfg=SearchConfig(max_len=4, node_budget=5_000, wall_s=5.0),
+        cfg=SearchConfig(max_len=4, node_budget=5_000),
     )
     return list(found.solutions[0]) if found.solutions else None

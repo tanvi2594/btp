@@ -12,7 +12,7 @@ types:
     seats: 180
     wide_body: false
     hold: bulk                # spec: "bulk hold, belt loaders"
-    belt_loaders: {value: 2, todo: "Airbus' A320 chart assumes ULD holds; two belt loaders follow Boeing's 737-8 bulk chart (proxy)"}
+    belt_loaders: {value: 2, design: "bulk loading of the A320 with two belt loaders, as in Boeing's 737-8 bulk chart (Airbus' chart assumes containers)"}
     high_loaders: 0
     catering_trucks: 1        # AIRBUS_A320 5-2-0: one truck, doors 1R then 4R
     own_airstair: false
@@ -44,15 +44,15 @@ types:
     seats: 72
     wide_body: false
     hold: bulk
-    belt_loaders: {value: 1, todo: "loaders for the ATR cargo doors; no public ATR turn-round chart found"}
+    belt_loaders: {value: 1, assumed: "one loader for the ATR's small holds, no public ATR turn-round chart found; sweep: atr"}
     high_loaders: 0
     catering_trucks: 1
     own_airstair: true
     hotel_mode: true
-    apu: {value: false, todo: "APU fitted? ATR uses hotel mode on the ground; confirm per operator"}
+    apu: {value: false, source: "ATR 72 hotel mode: the right engine, propeller braked, supplies power on the ground without an APU (Wikipedia, ATR 72, read Dec 2026)"}
     remote_only: true
     allowed_bridges: []
-    min_turn_s: {value: 1500, todo: "minimum turnaround; no public ATR airport planning chart found"}
+    min_turn_s: {value: 1500, source: "EUROCONTROL Standard Inputs for Economic Analyses v10.0.2 (Aug 2026), table 18.2: 10th percentile of scheduled Medium-wake turnarounds, 25 min (the ATR 72 is Medium); no ATR-specific figure is published"}
   - id: B788
     name: B787-8
     code: E

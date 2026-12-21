@@ -230,6 +230,8 @@ class Acdm(FrozenModel):
 
 class Weather(FrozenModel):
     lvp: bool
+    rvr_m: int = 2000  # runway visual range
+    lvp_rvr_m: int = 300  # its value while low visibility procedures are in force
     alert_level: int
     wind_kt: float
 
@@ -255,11 +257,14 @@ class InboundDelay(FrozenModel):
 class ScheduleParams(FrozenModel):
     delay_weight: int
     deterministic_time: float
-    max_wall_s: float
+    max_wall_s: float | None = None
     horizon_s: int
-    # cpsat: the optimising scheduler (the system); fcfs / planner: greedy dispatch
+    # cpsat: the optimising scheduler (the system); fcfs / planner / jit: greedy dispatch
     # baselines for the throughput comparison (nshtn.schedule.dispatch)
-    method: Literal["cpsat", "fcfs", "planner"] = "cpsat"
+    method: Literal["cpsat", "fcfs", "planner", "jit"] = "cpsat"
+    warm_start: bool = True  # cpsat: start the search from the better of two greedy schedules
+    store: str | None = None  # cpsat: directory of solved schedules to reuse (campaigns)
+    jit_margin_s: int = 600  # jit: a unit is requested this long before its latest start
 
 
 class SimParams(FrozenModel):
@@ -320,8 +325,9 @@ def load_apron(
         value, file_todos = resolve_placeholders(load_yaml(directory / f"{name}.yaml"), name)
         raw[name] = value
         todos.extend(file_todos)
-    if strict_calibration and todos:
-        raise CalibrationError(f"{directory}: {len(todos)} uncalibrated placeholder(s)")
+    open_ = [t for t in todos if t.kind == "todo"]
+    if strict_calibration and open_:
+        raise CalibrationError(f"{directory}: {len(open_)} uncalibrated placeholder(s)")
     return Loaded(cfg=ApronConfig.model_validate(raw), todos=tuple(todos), source=directory)
 
 

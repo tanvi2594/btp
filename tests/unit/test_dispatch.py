@@ -6,7 +6,7 @@ from __future__ import annotations
 import pytest
 
 from nshtn.schedule.cpsat import ScheduleSpec, SpanSpec, Window, solve
-from nshtn.schedule.dispatch import check, dispatch
+from nshtn.schedule.dispatch import check, dispatch, latest_starts
 
 
 def travel(a: str, b: str) -> int:
@@ -124,3 +124,22 @@ def test_units_needed_at_the_same_time_are_granted_together() -> None:
         out = dispatch(spec, travel, method)
         assert out.ok and check(spec, out, travel) == [], method
         assert {out.unit_of["A1"], out.unit_of["A2"]} == {"T1", "T2"}
+
+
+def test_jit_gives_the_scarce_unit_to_the_aircraft_with_least_slack() -> None:
+    """One tug, two requests at once: fcfs breaks the tie by order, jit by latest start."""
+    spans = (
+        SpanSpec("A", "A", "S", 0, 2, (0, 1, 2), "U1", ("U1",)),
+        SpanSpec("B", "B", "S", 3, 5, (3, 4, 5), "U1", ("U1",)),
+    )
+    spec = two_aircraft(releases={0: 0, 3: 0}, spans=spans, unit_origin={"U1": "S"}, targets={2: (1000, 1), 5: (60, 1)})
+    assert latest_starts(spec) == {2: 1000, 1: 970, 0: 965, 5: 60, 4: 30, 3: 25}
+    early, jit = dispatch(spec, travel, "fcfs"), dispatch(spec, travel, "jit")
+    assert early.ok and jit.ok and check(spec, jit, travel) == []
+    assert early.start[0] < early.start[3] and jit.start[3] < jit.start[0]
+    assert jit.lateness(spec).get(5, 0) == 0 and early.lateness(spec)[5] > 0
+
+
+def test_jit_reports_a_missed_deadline() -> None:
+    out = dispatch(two_aircraft(targets={2: (10, 1)}, deadlines={2: 10}), far, "jit")
+    assert out.ok and out.deadline_misses.get(2, 0) > 0

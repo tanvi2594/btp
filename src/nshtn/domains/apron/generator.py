@@ -5,10 +5,15 @@ visit a turnaround (inbound and/or outbound), the units of every fleet at their 
 depots, a crew pairing per departure, and TSATs from the sequencer. Overnight tails start
 parked on their stand. A visit that cannot get any stand under C7 is dropped together
 with the rest of its tail's rotation, and recorded in ``dropped``.
+
+A random bank may be one that no one could fly on time even if nothing went wrong, and such
+a bank says nothing about recovery. A seed therefore names a sequence of draws, and the bank
+used is the first feasible one (``feasibility.py``, recorded in ``banks.json``).
 """
 
 from __future__ import annotations
 
+import json
 import math
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
@@ -25,6 +30,7 @@ from nshtn.domains.apron.acdm import Departure, sequence
 from nshtn.domains.apron.config import ApronConfig, Percentiles
 from nshtn.domains.apron.model import UNIT_FLEETS, ApronModel, depot_id
 from nshtn.domains.apron.rules import SPECIAL, c7_stand
+from nshtn.paths import domain_config_dir
 from nshtn.seeding import Streams
 
 if TYPE_CHECKING:
@@ -166,7 +172,12 @@ def _static(cfg: ApronConfig) -> tuple[dict[str, str], list[Atom], dict[FluentKe
                     facts.append((SPECIAL, unit))
                     special_left -= 1
     weather = cfg.environment.weather
-    fluents |= {("lvp",): weather.lvp, ("alert_level",): weather.alert_level, ("wind_kt",): weather.wind_kt}
+    fluents |= {
+        ("lvp",): weather.lvp,
+        ("rvr_m",): weather.lvp_rvr_m if weather.lvp else weather.rvr_m,
+        ("alert_level",): weather.alert_level,
+        ("wind_kt",): weather.wind_kt,
+    }
     return objects, facts, fluents
 
 
@@ -251,9 +262,26 @@ def _start(cfg: ApronConfig, v: VisitInfo) -> int:
     return cfg.traffic.start_s if v.overnight else v.sibt
 
 
-def generate(cfg: ApronConfig, seed: int) -> ApronInstance:
-    rng = Streams(seed).get("generator")
-    prm_rng = Streams(seed).get("prm")
+def draw_table() -> dict[str, int]:
+    """Which draw of each seed is the bank used (``scripts/feasible_banks.py``): the first
+    one that can be flown when nothing goes wrong. Seeds not listed use draw 0."""
+    if "draws" not in _DRAWS:
+        path = domain_config_dir("apron") / "v0" / "banks.json"
+        _DRAWS["draws"] = json.loads(path.read_text(encoding="utf-8"))["draws"] if path.exists() else {}
+    return _DRAWS["draws"]
+
+
+_DRAWS: dict[str, dict[str, int]] = {}
+
+
+def generate(cfg: ApronConfig, seed: int, draw: int | None = None) -> ApronInstance:
+    """The bank of a seed. A seed names a sequence of random draws; ``draw`` selects one
+    (default: the first feasible draw on record)."""
+    if draw is None:
+        draw = draw_table().get(str(seed), 0)
+    streams = Streams(seed) if draw == 0 else Streams(seed, f"draw{draw}")
+    rng = streams.get("generator")
+    prm_rng = streams.get("prm")
     tr = cfg.traffic
     objects, facts, fluents = _static(cfg)
     from nshtn.domains.apron.turn_time import ground_times  # imports the domain; lazy to avoid a cycle

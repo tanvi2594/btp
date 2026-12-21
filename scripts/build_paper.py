@@ -596,6 +596,7 @@ def paper_figures(names: list[str]) -> None:
     """Re-render the report's charts for the paper, without the report's milestone and hypothesis
     labels in their titles ("M8: ...", "H2: ..."), which the paper does not use."""
     import make_figures as mf
+    import paper_figures as pf
     from matplotlib.axes import Axes
 
     original = Axes.set_title
@@ -609,7 +610,7 @@ def paper_figures(names: list[str]) -> None:
     Axes.set_title = set_title  # type: ignore[method-assign]
     try:
         for n in names:
-            getattr(mf, f"fig_{n}")()
+            (pf.FIGURES.get(n) or getattr(mf, f"fig_{n}"))()  # the paper's own figures first
     finally:
         Axes.set_title = original  # type: ignore[method-assign]
 

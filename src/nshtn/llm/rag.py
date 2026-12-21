@@ -13,6 +13,7 @@ cases) and RAG-3 (procedures).
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -106,10 +107,12 @@ class Retrieval:
         names = {a[0] for h in admitted for a in h.case.actions}
         return lines, names
 
-    def procedure_section(self, ctx: GapContext) -> list[str]:
+    def procedure_section(self, ctx: GapContext, ranked: Sequence[str] = ()) -> list[str]:
+        """RAG-3: the clauses in force that fit the gap. ``ranked``: the actions by their
+        distance to the goal."""
         if self.corpus is None:
             return []
-        clauses = self.corpus.search(self.query_text(ctx), k=self.settings.k_clauses)
+        clauses = self.corpus.search(self.query_text(ctx), k=self.settings.k_clauses, actions=ranked)
         if not clauses:
             return []
         lines = [

@@ -4,6 +4,7 @@ scope and size, and an answer going through the validator."""
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -15,7 +16,7 @@ from nshtn.domains.apron.domain import build_domain
 from nshtn.domains.apron.generator import generate
 from nshtn.llm import client as llm_client
 from nshtn.llm.client import Completion, LLMSettings, MissingKeyError, OpenAICompatibleClient, api_key
-from nshtn.llm.prompt import build_messages, select_actions
+from nshtn.llm.prompt import _focus_objects, build_messages, select_actions
 from nshtn.repair.certificate import FailureCertificate, RungRecord
 from nshtn.repair.proposal import Rejection
 from nshtn.repair.proposers.llm import CertificateRequiredError, LLMProposer
@@ -68,6 +69,27 @@ def test_no_call_without_a_ladder_exhausted_certificate() -> None:
     with pytest.raises(CertificateRequiredError):
         proposer.propose(ctx, [], 1, certificate(ctx, exhausted=False))
     assert rec.messages == [] and proposer.llm_calls == 0
+
+
+def test_the_focus_goes_one_step_whatever_the_order_of_the_facts() -> None:
+    """The focus used to grow while the set of facts was read: a crew two steps away was
+    in it or not, depending on the hash seed of the process."""
+    ctx = gap()
+    visit = ctx.task.args[0]
+    links = [("crew_assigned", "C01", visit), ("crew_assigned", "C01", "V_other"), ("crew_assigned", "C02", "V_other")]
+
+    class Ordered:
+        """A state whose facts are read in a given order."""
+
+        def __init__(self, facts: list[tuple[str, ...]]) -> None:
+            self.facts, self.objects = facts, ctx.state.objects
+
+    found = [
+        _focus_objects(replace(ctx, state=Ordered(facts)))  # type: ignore[arg-type]
+        for facts in (links, links[::-1])
+    ]
+    assert found[0] == found[1]
+    assert "C01" in found[0] and "C02" not in found[0]
 
 
 def test_prompt_is_local_and_shows_the_repair_actions() -> None:

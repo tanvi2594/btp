@@ -6,11 +6,11 @@
 # Owners follow the spec's organisation table: handlers own ramp equipment, the fuel
 # company owns hydrant dispensers and bowsers, the caterer owns high-lifts and the
 # airport operator owns the apron buses.
-scaled_counts: {value: true, todo: "v0 counts are half the full-scale counts; confirm or set per fleet"}
+scaled_counts: {value: true, design: "half of the full-scale counts for half of the full-scale traffic; sweep: resources"}
 
 fleets:
   - id: tug
-    owners: {value: {H1: 2, H2: 3}, todo: "split per handler; H2 handles the low-cost and regional tails, so it gets more (M3 found 2 H2 tugs to be the T0 bottleneck)"}
+    owners: {value: {H1: 2, H2: 3}, design: "handler H2 serves the low-cost and regional tails, so it gets more tugs; sweep: resources"}
     compatible_types: [A320N, B38M, AT76, B788]
     special: {wide_rated: 1}            # spec: 2 of 10 wide-body rated at full scale
     special_needed_by: [B788]
@@ -38,7 +38,7 @@ fleets:
   - id: apron_bus
     owners: {APT: 7}
     compatible_types: [A320N, B38M, AT76, B788]
-    capacity_pax: {value: 80, todo: "spec gives 50 to 110 passengers per bus; set the mix"}
+    capacity_pax: {value: 80, design: "middle of the 50 to 110 passengers of common apron buses; bus trips are not modelled"}
   - id: ambulift
     owners: {APT: 2}                     # spec: 3 at full scale; PRM service by the airport operator
     compatible_types: [A320N, B38M, AT76, B788]

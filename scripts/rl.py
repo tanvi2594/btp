@@ -1,8 +1,8 @@
 """RL-1: train and evaluate the repair policy.
 
-  uv run python scripts/rl.py offline                       # dataset from runs/cases_train, SFT, DPO
-  uv run python scripts/rl.py grpo --epochs 2               # online GRPO on training seeds 5-19
-  uv run python scripts/rl.py eval --seeds 5                # per-gap comparison on test seeds 0-4
+  uv run python scripts/rl.py offline                       # dataset from runs/v33/cases, SFT, DPO
+  uv run python scripts/rl.py grpo --temperature 2 --group 16 --tag grpo_t2g16   # online, seeds 5-19
+  uv run python scripts/rl.py eval --policies sft dpo grpo_t2g16   # per gap, development seeds 0-4
   uv run python scripts/rl.py lofo                          # v3.2: SFT without one family, tested on it
 
 Training uses only seeds 5-19 (recorded by apron_families.py --record); evaluation uses
@@ -39,7 +39,8 @@ from nshtn.rl.features import Featurizer
 from nshtn.rl.policy import LinearPolicy, Trajectory
 from nshtn.rl.train import build_dataset, dpo, grpo_update, sft, verdict_reward
 
-OUT = Path("runs/rl")
+OUT = Path("runs/v33/rl")
+STORE = "runs/v33/solves"
 GAP_FAMILIES = ["T1", "T3", "T4", "T5", "T6", "T7", "T9", "T10"]  # T2 and T8 have no method gaps
 SYM = ("unit", "engineer")
 
@@ -49,11 +50,13 @@ def _policy(path: str | None) -> LinearPolicy:
 
 
 def episode_worker(
-    mode: str, family_id: str, seed: int, weights: dict[str, str], group: int, out: str
+    mode: str, family_id: str, seed: int, weights: dict[str, str], group: int, out: str, temperature: float = 1.0
 ) -> dict[str, Any]:
     from nshtn.domains.apron.simulation import run_episode
 
     cfg, domain = _setup()
+    schedule = cfg.sim.schedule.model_copy(update={"store": STORE})
+    cfg = cfg.model_copy(update={"sim": cfg.sim.model_copy(update={"schedule": schedule})})
     family = load_family(FAMILIES / f"{family_id}.yaml")
     settings = load_repair_settings()
     proposer = None  # the gaps are what matter here; no oracle (an episode stops at a gap search cannot repair)
@@ -79,7 +82,7 @@ def episode_worker(
             pol = policies["current"]
             group_trajs = []
             for _ in range(group):
-                t = pol.rollout(fz, info, settings.k_max, rng)
+                t = pol.rollout(fz, info, settings.k_max, rng, temperature=temperature)
                 if not t.actions:
                     continue
                 _, _, t.reward = judge(t.actions)
@@ -133,9 +136,7 @@ def episode_worker(
             closure,
             focus=ctx.extra.get("focus"),
             symmetric_types=SYM,
-            cfg=SearchConfig(
-                max_len=settings.k_max, node_budget=settings.search.node_budget, wall_s=settings.search.wall_s
-            ),
+            cfg=SearchConfig(max_len=settings.k_max, node_budget=settings.search.node_budget),
             accept=accept,
             rules=gap_rules(ctx),
         )
@@ -201,7 +202,7 @@ def cmd_grpo(args: argparse.Namespace) -> None:
     for epoch in range(1, args.epochs + 1):
         weights = {"current": str(OUT / f"{tag}_epoch{epoch - 1}.npz")}
         roll = OUT / f"{tag}_rollouts_{epoch}"
-        jobs = [("grpo", f, s, weights, args.group, str(roll)) for f in GAP_FAMILIES for s in seeds]
+        jobs = [("grpo", f, s, weights, args.group, str(roll), args.temperature) for f in GAP_FAMILIES for s in seeds]
         t0 = time.perf_counter()
         with ProcessPoolExecutor(args.workers) as pool:
             results = list(pool.map(episode_worker, *zip(*jobs, strict=True)))
@@ -209,10 +210,12 @@ def cmd_grpo(args: argparse.Namespace) -> None:
         for p in sorted(roll.glob("*.pkl")):
             with open(p, "rb") as f:
                 groups += pickle.load(f)
-        stats = grpo_update(current, groups, ref, lr=args.lr)
+        stats = grpo_update(current, groups, ref, lr=args.lr, temperature=args.temperature)
         rewards = [t.reward for g in groups for t in g]
         entry = {
             "epoch": epoch,
+            "temperature": args.temperature,
+            "group": args.group,
             "episodes": len(results),
             "gaps": len(groups),
             "rollouts": len(rewards),
@@ -229,10 +232,7 @@ def cmd_grpo(args: argparse.Namespace) -> None:
 
 
 def cmd_eval(args: argparse.Namespace) -> None:
-    weights = {"uniform": "uniform", "sft": str(OUT / "sft.npz"), "dpo": str(OUT / "dpo.npz")}
-    for extra in ("grpo", "grpo_sft"):  # appended last: earlier policies see the same random draws
-        if (OUT / f"{extra}.npz").exists():
-            weights[extra] = str(OUT / f"{extra}.npz")
+    weights = {"uniform": "uniform"} | {p: str(OUT / f"{p}.npz") for p in args.policies}
     seeds = range(args.first_seed, args.first_seed + args.seeds)
     jobs = [("eval", f, s, weights, args.group, "") for f in GAP_FAMILIES for s in seeds]
     out = OUT / args.out
@@ -256,6 +256,12 @@ def cmd_lofo(args: argparse.Namespace) -> None:
     stats = {}
     jobs = []
     seeds = range(args.first_seed, args.first_seed + args.seeds)
+    out = OUT / args.out
+    marker = out.with_suffix(".done")  # names the episodes the output holds
+    key = json.dumps({"families": families, "seeds": list(seeds), "group": args.group})
+    if out.exists() and marker.exists() and marker.read_text(encoding="utf-8") == key:
+        print(f"{out} already holds these episodes (another --out runs them again)")
+        return
     for fam in families:
         path = lofo / f"sft_minus_{fam}.npz"
         # build_dataset merges probes into the gaps it is given: read the recordings afresh
@@ -274,20 +280,20 @@ def cmd_lofo(args: argparse.Namespace) -> None:
         print(fam, stats.get(fam), flush=True)
     if stats:
         (lofo / "train_log.json").write_text(json.dumps(stats, indent=1))
-    out = OUT / args.out
     with ProcessPoolExecutor(args.workers) as pool, out.open("w", encoding="utf-8") as fh:
         for r in pool.map(episode_worker, *zip(*jobs, strict=True)):
             for row in r["rows"]:
                 fh.write(json.dumps(row) + "\n")
             fh.flush()
             print(r["family"], r["seed"], r["status"], len(r["rows"]), "gaps", r["wall_s"], "s", flush=True)
+    marker.write_text(key, encoding="utf-8")
 
 
 def main() -> None:
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
     o = sub.add_parser("offline")
-    o.add_argument("--cases", default="runs/cases_train")
+    o.add_argument("--cases", default="runs/v33/cases")
     o.add_argument("--sft-epochs", type=int, default=8)
     o.add_argument("--dpo-epochs", type=int, default=6)
     g = sub.add_parser("grpo")
@@ -296,17 +302,19 @@ def main() -> None:
     g.add_argument("--first-seed", type=int, default=5)
     g.add_argument("--seeds", type=int, default=15)
     g.add_argument("--group", type=int, default=8)
-    g.add_argument("--workers", type=int, default=7)
+    g.add_argument("--temperature", type=float, default=1.0, help="sampling temperature of the rollouts")
+    g.add_argument("--workers", type=int, default=10)
     g.add_argument("--lr", type=float, default=0.02)
     g.add_argument("--tag", default="grpo", help="output name prefix")
     e = sub.add_parser("eval")
     e.add_argument("--first-seed", type=int, default=0)
     e.add_argument("--seeds", type=int, default=5)
     e.add_argument("--group", type=int, default=8)
-    e.add_argument("--workers", type=int, default=7)
+    e.add_argument("--workers", type=int, default=10)
+    e.add_argument("--policies", nargs="+", default=["sft", "dpo"], help="names of weight files")
     e.add_argument("--out", default="eval_gaps.jsonl")
     lo = sub.add_parser("lofo")
-    lo.add_argument("--cases", default="runs/cases_train")
+    lo.add_argument("--cases", default="runs/v33/cases")
     lo.add_argument("--families", nargs="+")
     lo.add_argument("--sft-epochs", type=int, default=8)
     lo.add_argument("--first-seed", type=int, default=0)

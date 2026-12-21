@@ -15,6 +15,8 @@ import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
+import numpy as np
+
 Z95 = 1.959963984540054
 
 
@@ -26,6 +28,20 @@ def wilson(k: int, n: int, z: float = Z95) -> tuple[float, float]:
     centre = (p + z * z / (2 * n)) / denom
     half = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / denom
     return (max(0.0, centre - half), min(1.0, centre + half))
+
+
+def cluster_interval(counts: Sequence[tuple[int, int]], resamples: int = 10_000, seed: int = 0) -> tuple[float, float]:
+    """95% percentile bootstrap interval of sum(k) / sum(n) over clusters (k, n), drawn whole.
+
+    For units that are not independent within a cluster, such as the flights of one bank,
+    where an interval that counts units (Wilson) is too narrow."""
+    data = np.asarray([c for c in counts if c[1] > 0], dtype=float)
+    if not len(data):
+        return 0.0, 1.0
+    draws = np.random.default_rng(seed).integers(0, len(data), size=(resamples, len(data)))
+    k, n = data[draws, 0].sum(axis=1), data[draws, 1].sum(axis=1)
+    low, high = np.percentile(k / n, [2.5, 97.5])
+    return float(low), float(high)
 
 
 def _binom_two_sided(k: int, n: int) -> float:

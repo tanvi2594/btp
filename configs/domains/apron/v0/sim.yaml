@@ -1,25 +1,26 @@
 # Simulation and scheduling parameters for apron v0 (M3). Placeholders until calibrated.
 inbound_delay_s:                # actual in-block minus scheduled in-block, normal, clipped below
-  mean: {value: 300, todo: "mean inbound delay at Delhi (OpenSky calibration, M11)"}
-  sd: {value: 600, todo: "spread of inbound delay"}
-  min: {value: -900, todo: "earliest early arrival"}
-noshow_rate: {value: 0.03, todo: "share of booked passengers who do not show"}
+  mean: {value: 300, assumed: "no public distribution of in-block delays at Delhi was found; sweep: inbound_delay"}
+  sd: {value: 600, assumed: "as the mean; sweep: inbound_delay"}
+  min: {value: -900, assumed: "as the mean; sweep: inbound_delay"}
+noshow_rate: {value: 0.035, source: "easyJet, 2016: about 2.6 million passengers, 3.5 %, missed their flights (Plus Magazine, Overbooking; read through a search summary)"}
 noshow_bag_share: 0.0           # T0: no-show passengers have no hold bags; T12 and similar families raise it
-fuel_uplift_spread: {value: 0.05, todo: "measured uplift relative to the planned figure (+/-)"}
-bag_count_spread: {value: 0.1, todo: "counted bags relative to the booked figure (+/-)"}
-timing_tolerance_s: {value: 300, todo: "deviation from the schedule that triggers a CP-SAT reschedule"}
+fuel_uplift_spread: {value: 0.05, assumed: "no published figure; sweep: other"}
+bag_count_spread: {value: 0.1, assumed: "no published figure; sweep: other"}
+timing_tolerance_s: {value: 300, design: "the system's own setting: replan times when a step is five minutes off"}
 mtbf_h:                         # mean time between failures while a unit is in use; used only by families that enable MTBF faults
-  tug: {value: 400, todo: "MTBF"}
-  belt_loader: {value: 300, todo: "MTBF (jams)"}
-  high_loader: {value: 300, todo: "MTBF (platform fault)"}
-  baggage_tractor: {value: 500, todo: "MTBF"}
-  hydrant_dispenser: {value: 400, todo: "MTBF (pressure fault, filter alarm)"}
-  bowser: {value: 400, todo: "MTBF (pump fault)"}
-  catering_highlift: {value: 300, todo: "MTBF (lift fault)"}
-  apron_bus: {value: 600, todo: "MTBF"}
-  passenger_stairs: {value: 800, todo: "MTBF"}
+  tug: {value: 400, design: "random breakdowns are used by no family and in no reported experiment"}
+  belt_loader: {value: 300, design: "random breakdowns are used by no family and in no reported experiment"}
+  high_loader: {value: 300, design: "random breakdowns are used by no family and in no reported experiment"}
+  baggage_tractor: {value: 500, design: "random breakdowns are used by no family and in no reported experiment"}
+  hydrant_dispenser: {value: 400, design: "random breakdowns are used by no family and in no reported experiment"}
+  bowser: {value: 400, design: "random breakdowns are used by no family and in no reported experiment"}
+  catering_highlift: {value: 300, design: "random breakdowns are used by no family and in no reported experiment"}
+  apron_bus: {value: 600, design: "random breakdowns are used by no family and in no reported experiment"}
+  passenger_stairs: {value: 800, design: "random breakdowns are used by no family and in no reported experiment"}
 schedule:
   delay_weight: 1               # weight of off-block delay beyond TOBT (cost model replaces it in M7)
-  deterministic_time: 5.0       # CP-SAT deterministic time limit per solve
-  max_wall_s: 120               # safety wall-clock limit; a run that hits it is not reproducible and is flagged
+  deterministic_time: 2.0       # CP-SAT deterministic time limit per solve; with warm_start as good as 5.0 without (20 banks of seeds 0-9)
+  warm_start: true              # start from the better of two greedy schedules
+  max_wall_s: null              # no wall-clock cap: only the deterministic limit ends a solve, so runs repeat exactly
   horizon_s: 172800

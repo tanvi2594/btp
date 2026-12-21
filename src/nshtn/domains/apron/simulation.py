@@ -26,10 +26,12 @@ fuelling), counted bags (loading).
 from __future__ import annotations
 
 import dataclasses
+import functools
 import itertools
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -43,8 +45,8 @@ from nshtn.domains.apron import families as fam
 from nshtn.domains.apron.config import ApronConfig
 from nshtn.domains.apron.domain import build_domain
 from nshtn.domains.apron.generator import ApronInstance, generate, network
-from nshtn.domains.apron.model import FLEET_SUPPLIER, ApronModel
-from nshtn.domains.apron.rules import unit_compatibility
+from nshtn.domains.apron.model import FLEET_SUPPLIER, UNIT_FLEETS, ApronModel
+from nshtn.domains.apron.rules import mars_conflict, unit_compatibility
 from nshtn.families import FamilySpec
 from nshtn.paths import domain_config_dir
 from nshtn.repair.controller import RepairController
@@ -52,8 +54,9 @@ from nshtn.repair.proposal import Rejection
 from nshtn.repair.proposers.base import Proposer
 from nshtn.repair.settings import RepairSettings, load_repair_settings
 from nshtn.retrieval.procedures import load_corpus
-from nshtn.schedule.cpsat import Schedule, ScheduleSpec, SolverParams, SpanSpec, Window, solve
+from nshtn.schedule.cpsat import Schedule, ScheduleSpec, SolverParams, SpanSpec, Window, orderable, solve
 from nshtn.schedule.dispatch import dispatch
+from nshtn.schedule.store import SolveStore
 from nshtn.seeding import Streams
 from nshtn.sim.engine import Engine, EpisodeResult, Fixed
 from nshtn.sim.faults import FaultModel
@@ -75,13 +78,17 @@ class ApronScheduler:
     cfg: ApronConfig
     seed: int
     model: ApronModel = field(init=False)
+    store: SolveStore | None = field(init=False)
     waived: set[str] = field(default_factory=set)  # flights past their off-block deadline (C10): failed
     calls: int = 0  # schedules built (the engine's and the validator's)
     cpu_s: float = 0.0  # time spent building them (volatile)
-    _plan_edges: dict[int, tuple[tuple[int, int, int], ...]] = field(default_factory=dict)
+    # by id; the plan is kept with its edges, or a later plan could get a dead one's id and edges
+    _plan_edges: dict[int, tuple[PartialOrderPlan, tuple[tuple[int, int, int], ...]]] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         self.model = ApronModel(self.cfg)
+        where = self.cfg.sim.schedule.store
+        self.store = SolveStore(Path(where), repr(self.cfg.infrastructure)) if where else None
 
     def travel(self, a: str, b: str) -> int:
         return round(self.model.travel_s(a, b))
@@ -92,8 +99,8 @@ class ApronScheduler:
             network_edges = {(i, s.index) for s in p.steps for i in s.after}
             causal = deorder(self.domain, p.actions(), ignore=UNIT_FACTS)
             reduced = transitive_reduction(len(p.steps), network_edges | causal)
-            self._plan_edges[key] = tuple((i, j, 0) for i, j in sorted(reduced))
-        return self._plan_edges[key]
+            self._plan_edges[key] = p, tuple((i, j, 0) for i, j in sorted(reduced))
+        return self._plan_edges[key][1]
 
     def _spans(self, actions: Mapping[int, GroundAction], belief: State, started: Mapping[int, int]) -> list[SpanSpec]:
         open_: dict[tuple[str, str], tuple[int, str]] = {}
@@ -227,8 +234,9 @@ class ApronScheduler:
         self, actions: Mapping[int, GroundAction], belief: State, started: Mapping[int, int]
     ) -> list[tuple[int, int, int]]:
         """C7 in the schedule: on each stand, an aircraft blocks in only after the one before
-        it has pushed back, plus the stand buffer. The order: an aircraft already on the
-        stand first, then actual block-in times, then planned in-block times."""
+        it has pushed back, plus the stand buffer; the same for two stands that overlap (MARS).
+        The order: an aircraft already on the stand first, then actual block-in times, then
+        planned in-block times."""
         on: dict[str, dict[str, int]] = {}
         off: dict[str, dict[str, int]] = {}
         for i, a in actions.items():
@@ -238,18 +246,27 @@ class ApronScheduler:
                 off.setdefault(a.args[2], {})[a.args[0]] = i
         buffer = self.cfg.rules.c7.stand_buffer_s
         edges: list[tuple[int, int, int]] = []
-        for stand in sorted(set(on) | set(off)):
+
+        def key(v: str, ons: dict[str, int]) -> tuple[bool, int, str]:
+            if v not in ons:
+                return (False, 0, v)
+            return (True, started.get(ons[v], _num(belief, "sibt", v) or 0), v)
+
+        stands = sorted(set(on) | set(off))
+        for stand in stands:
             visits = set(on.get(stand, {})) | set(off.get(stand, {}))
             ons = on.get(stand, {})
-
-            def key(v: str, ons: dict[str, int] = ons) -> tuple[bool, int, str]:
-                if v not in ons:
-                    return (False, 0, v)
-                return (True, started.get(ons[v], _num(belief, "sibt", v) or 0), v)
-
-            for prev, nxt in itertools.pairwise(sorted(visits, key=key)):
+            for prev, nxt in itertools.pairwise(sorted(visits, key=functools.partial(key, ons=ons))):
                 if prev in off.get(stand, {}) and nxt in ons and ons[nxt] not in started:
                     edges.append((off[stand][prev], on[stand][nxt], buffer))
+        for left, entered in itertools.permutations(stands, 2):
+            if not mars_conflict(self.cfg, left, entered):
+                continue
+            for prev, pushback in off.get(left, {}).items():
+                for nxt, block_in in on.get(entered, {}).items():
+                    before = key(prev, on.get(left, {})) < key(nxt, on[entered])
+                    if prev != nxt and before and block_in not in started:
+                        edges.append((pushback, block_in, buffer))
         return edges
 
     def build(
@@ -264,9 +281,19 @@ class ApronScheduler:
                 deterministic_time=self.cfg.sim.schedule.deterministic_time,
                 max_wall_s=self.cfg.sim.schedule.max_wall_s,
             )
-            schedule = solve(spec, self.travel, params)
+            warm = self._warm(spec) if self.cfg.sim.schedule.warm_start else None
+            key = self.store.key(spec, params, warm) if self.store else ""
+            stored = self.store.get(key) if self.store else None
+            if stored is not None:
+                schedule, spent = stored
+                t0 -= spent
+            else:
+                t1 = time.perf_counter()
+                schedule = solve(spec, self.travel, params, warm)
+                if self.store:
+                    self.store.put(key, schedule, time.perf_counter() - t1)
         else:  # a greedy dispatch baseline (throughput comparison)
-            schedule = dispatch(spec, self.travel, method)
+            schedule = dispatch(spec, self.travel, method, self.cfg.sim.schedule.jit_margin_s)
         self.calls += 1
         self.cpu_s += time.perf_counter() - t0
         if schedule.ok and schedule.deadline_misses:
@@ -277,12 +304,33 @@ class ApronScheduler:
             schedule = dataclasses.replace(schedule, status=f"C10 off-block deadline missed: {', '.join(missed)}")
         return spec, schedule
 
+    def orderable(self, p: PartialOrderPlan, actions: Mapping[int, GroundAction], belief: State, fixed: Fixed) -> bool:
+        try:
+            return orderable(self.spec(p, actions, belief, fixed))
+        except ValueError:  # cannot be modelled for another reason: check 8 reports it
+            return True
+
+    def _warm(self, spec: ScheduleSpec) -> Schedule | None:
+        """The better of two greedy schedules, for CP-SAT to start from."""
+        margin = self.cfg.sim.schedule.jit_margin_s
+        greedy = [s for m in ("fcfs", "jit") if (s := dispatch(spec, self.travel, m, margin)).ok]
+
+        def cost(s: Schedule) -> tuple[int, int]:
+            return sum(s.deadline_misses.values()), sum(s.lateness(spec).values())
+
+        return min(greedy, key=cost, default=None)
+
     def waive(self, actions: Sequence[GroundAction]) -> list[str]:
         """C10: a flight that cannot leave by its off-block deadline counts as failed in the
         episode; its deadline is dropped so the rest of the bank can be scheduled."""
         given = sorted({a.args[0] for a in actions if a.name == "pushback"} - self.waived)
         self.waived |= set(given)
         return given
+
+    def waiver(self, given: Sequence[str]) -> dict[FluentKey, FluentValue]:
+        """What the world records when these flights' deadlines are given up (rule C10
+        reads it: a failed flight still leaves, late, instead of stopping the bank)."""
+        return {("c10_waived", v): True for v in given}
 
     def republish(
         self,
@@ -370,8 +418,9 @@ class ApronAdapter:
     # CP-SAT chooses the unit of every span that has not started and routes it (from_arg)
     routed: frozenset[str] = frozenset({"unit_at", "unit_free", "unit_ok"})
 
-    def __init__(self, visits: Sequence[str]) -> None:
+    def __init__(self, visits: Sequence[str], cfg: ApronConfig | None = None) -> None:
         self.visits = frozenset(visits)
+        self.cfg = cfg
 
     def bank_network(self, state: State, owners: Sequence[str]) -> TaskNetwork:
         # operate_bank reaches only the visits still pending; a turnaround already opened
@@ -392,12 +441,43 @@ class ApronAdapter:
 
     def route(self, state: State, action: GroundAction) -> State:
         # a unit sent to this aircraft has finished its job elsewhere first (C2's "one
-        # aircraft at a time" is the scheduler's span constraint)
-        if action.name != "position_unit":
+        # aircraft at a time" is the scheduler's span constraint); it is remembered, and is
+        # back at the other aircraft for that aircraft's steps, which really come before
+        units = [x for x in action.args if state.objects.get(x) in UNIT_FLEETS]
+        visit = self.owner_of(action, state)
+        if not units or visit is None:
             return state
-        unit, visit = action.args[0], action.args[1]
-        elsewhere = [a for a in state.facts_of("unit_attached") if a[1] == unit and a[2] != visit]
-        return state.with_facts(delete=elsewhere) if elsewhere else state
+        add: list[tuple[str, ...]] = []
+        delete: list[tuple[str, ...]] = []
+        for u in units:
+            back = ("rerouted", u, visit) in state.facts
+            if action.name != "position_unit" and not back:
+                continue
+            away = [a for a in state.facts_of("unit_attached") if a[1] == u and a[2] != visit]
+            delete += away
+            add += [("rerouted", u, a[2]) for a in away]
+            if back:
+                delete.append(("rerouted", u, visit))
+                if action.name != "position_unit":
+                    add.append(("unit_attached", u, visit))
+        return state.with_facts(add=add, delete=delete) if add or delete else state
+
+    def _on_stand(self, state: State, visit: str, stand: str) -> list[tuple[str, str, str]]:
+        """Other aircraft on this stand, or on one that cannot be used at the same time."""
+        return [
+            (p, v, s)
+            for p, v, s in state.facts_of("ac_on_stand")
+            if v != visit and (s == stand or (self.cfg is not None and mars_conflict(self.cfg, s, stand)))
+        ]
+
+    def vacated(self, state: State, owners: set[str]) -> State:
+        here = {a[1] for a in state.facts_of("ac_on_stand")}
+        due = [(a[1], a[2]) for a in state.facts_of("assigned_stand") if a[1] in owners - here]
+        gone = [a for v, s in due for a in self._on_stand(state, v, s) if a[1] not in owners]
+        return state.with_facts(add=[("stand_free", a[2]) for a in gone], delete=gone) if gone else state
+
+    def waits(self, action: GroundAction, state: State) -> bool:
+        return action.name == "on_block" and bool(self._on_stand(state, action.args[0], action.args[1]))
 
     def committed(self, action: GroundAction, state: State) -> bool:
         # a unit attached for work already done is still released, whatever is replanned
@@ -548,7 +628,9 @@ def run_episode(
     )
     hidden = ApronHidden(cfg, instance, streams)
     if target is not None and ov.inbound_delay_s is not None and target.id in hidden.inblock:
-        hidden.inblock[target.id] += ov.inbound_delay_s
+        # the delay is the family's, not the family's plus the random one; it becomes known
+        # at landing (A-CDM milestone 6), as every actual in-block time does
+        hidden.inblock[target.id] = target.sibt + ov.inbound_delay_s
     if adjust_hidden is not None:
         adjust_hidden(hidden)
     landing = hidden.inblock.get(target.id) if target is not None else None
@@ -570,7 +652,7 @@ def run_episode(
         tolerance_s=cfg.sim.timing_tolerance_s,
         events=events,
     )
-    adapter = ApronAdapter([v.id for v in instance.visits])
+    adapter = ApronAdapter([v.id for v in instance.visits], cfg)
     repair_cfg = settings.repair_config(
         planner.d_max, planner.node_budget, adapter.symmetric_types, procedures(domain, cfg.profile)
     )

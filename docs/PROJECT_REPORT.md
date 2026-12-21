@@ -2,6 +2,26 @@
 
 *Project I16 (MCD411 and its continuation), Department of Mechanical Engineering, IIT Delhi. Suhani Bansal (2023ME20411) and Tanvi Nagar (2023ME20717); supervisor Prof. Shaurya Shriyam. Status report of 10 December 2026: the whole project to date, from the first prototype to the final-phase implementation.*
 
+> **Update, 21 December 2026.** Sections 6-7b below describe the results before v3.3. Four defects found since then affect them (`PLAN.md`, A53, A55, A61 and A64): among others, one flight that missed its deadline stopped the whole bank, and the arm without validation also skipped replanning. Do not quote those numbers. The final results are summarised just below; the details are in the v3.3 section of `REPORTS.md` and in `docs/paper/`.
+
+## 0. Final results (v3.3), in plain terms
+
+The final test used 199 disrupted morning banks that the system had never seen (seeds 20-39, the ten kinds of disruption, the same banks for every version compared). One bank, T6 seed 34, cannot be planned even without a disruption and was left out for every version.
+
+- **Flights out in time.** The complete system got 95% of the scheduled flights (2,131 of 2,236) away within an hour of their target, and finished 194 of the 199 banks. Replanning the whole morning managed 26% of the flights and 43 banks; doing nothing about the disruption, 16% and 23.
+- **Safety.** No repair that the validator admitted broke a rule. All 590 deliberately wrong repairs planted to test it were refused.
+- **Where the repairs came from.** Recipes learned from earlier repairs fixed 206 of the 216 gaps. Of the other ten, search fixed one, letting a flight leave late fixed four, and five could not be fixed safely, so the system stopped.
+- **The language model.** On the two hardest kinds of disruption (an aircraft defect and a missing aircraft), an open model, Qwen4-35B-A3B, finished 38 of 39 banks with about one call per bank. Without retrieval it also finished 38, but each call took four times as long (32 s against 8 s). Asked to fill gaps in the style of the ChatHTN method instead, the same model finished 35, and twice it quietly removed a defect from the aircraft's record to make the plan work. Only our full validator would have caught that.
+- **Why validation matters.** A small policy trained on the validator's verdicts was almost always right: unchecked, 11 of its 49 repairs would have been refused; it lost 3 banks and, through the false alarm described below, gained 1. An untrained policy was always wrong: every one of its 82 unchecked repairs broke a check.
+- **Other planners.** Ordinary search over the same actions, including the well-known Fast Downward planner, managed at most one aircraft of the bank. PANDA, a mature HTN planner, planned the whole bank in 12 seconds when given our methods, against half a second for ours. So the recipes (methods) are what make the problem solvable.
+- **Other schedulers.** The CP-SAT scheduler got 96% of flights out in time, against 90% for a deadline-aware rule and 85% for first come, first served.
+- **Assumed numbers.** Many durations had no public source. Changing them up and down (19 settings in all) never changed the picture: the system finished 29 or 30 of 30 banks every time, against 6 for replanning.
+- **A new domain.** A policy trained only on the laboratory and the warehouse fixed 144 of 218 apron gaps, against 39 for an untrained one and 189 for one trained on the apron itself. Moving between domains helps, but does not replace training in the new one.
+- **Repeatability.** 96 episodes run a second time gave exactly the same trace every time.
+- **Unseen kinds of disruption.** Trained without a given kind, the policy fixed 37 of 49 practice gaps instead of 48. Almost all the loss was on the aircraft-defect and missing-aircraft cases, which is where the language model is needed.
+
+**What did not work, or not fully.** In one bank (T5 seed 26) the validator refused a correct repair, a false alarm that cost 9 flights; it is reported, not fixed after the test. Letting flights leave late rescued 4 banks, too few to be sure it helps. Joint repair of several aircraft and replanning as the last step changed nothing in these banks. The second model (Qwen3.8-27B on Groq's free tier) covered only part of the test seeds before its daily allowance ran out.
+
 ## 1. In plain terms
 
 **The problem.** Plans are written for the world as it was expected to be. A laboratory plans a shift around instruments that work; an airport plans an aircraft's turnaround around a fuel truck that starts and a passenger bridge that docks. When something breaks, the plan has nothing to say. A *hierarchical task network* (HTN) planner encodes how experts do the work as recipes ("methods"); it is reliable and explainable, but when no recipe fits the situation it is stuck. A *large language model* (LLM) knows many workarounds but plans unreliably and cannot check itself.

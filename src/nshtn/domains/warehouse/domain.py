@@ -41,6 +41,7 @@ class WarehouseConfig(FrozenModel):
     robot_capacity: int
     d_max: int
     durations: dict[str, DurationCfg]
+    slack_s: dict[str, Range]
 
 
 TYPES = [

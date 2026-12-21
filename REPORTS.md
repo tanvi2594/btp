@@ -523,3 +523,199 @@ Every HTN plan was checked to execute from the start state and reach the goal. B
 - A*/GBFS repaired only T4 and T7 gaps. At all five T6 gaps they reached the gap goal 4-5 ways and every repair was rejected by check 10 (breaks the rest of the plan), as were bounded search's. GBFS-h_add could not ground its relaxed task on a whole bank within 30 s (the first run, without a time limit on grounding, took 9-18 min per gap and was stopped).
 - RL-1 admitted 45 here against 46 in the RL-1 evaluation: the samples after the greedy proposal are random.
 - Limits: the baselines are this study's own Python code; Fast Downward (h_FF, landmarks) would need a PDDL export. Several 5-minute plan runs overran to 7-20 minutes on the loaded machine (h_add grounding is checked between schemas).
+
+## v3.3: improvements for the journal version (20 Dec 2026)
+
+Sixteen improvements were requested after the first paper draft. Decisions are in `PLAN.md` (A49-A69), commands in `docs/REPRODUCE.md`.
+
+### Four defects that affect earlier results
+
+1. **A flight that missed its off-block deadline stopped the whole bank.** The deadline rule (C10) stayed active at pushback after the flight had already been given up, so the aircraft could never leave and the bank ended. About half of the complete system's 92 failures in M8 had this cause. The flight now counts as failed, leaves late, and the bank goes on (A53).
+2. **Aircraft on overlapping stands were not ordered.** The schedule kept the buffer between two aircraft on one stand, but not between the wide-body stand and the two narrow-body stands that overlap it. A repaired plan could block in too early and stop, or repeat the same replan until the repair limit (A55). Found on training seed 5.
+3. **A repaired aircraft could only go before or after everything else in the plan.** When three aircraft use one stand in turn and the middle one needs a repair, neither place works, every repair was refused by check 10 and the bank stopped. The steps are now interleaved when both simple orders fail (A61). Found on training seed 8, where T1 went from 0 to 14 of 14 flights.
+4. **The "no validation" ablation did more than leave out validation.** It also kept the repaired aircraft's old remaining steps, which the validated arm replans, so even a correct unchecked repair usually ended in a stop. In the first seven test seeds all 14 episodes it lost after an admissible first proposal were lost this way. Both arms now place repairs the same way (A64). The earlier claim that validation saved 26 of 200 episodes in M8 is withdrawn.
+
+The first two made every arm look worse, the third only the arms that repair locally, and the fourth made validation look better than it is. The numbers of M8, v3.1, v3.2, the scheduler comparison and the planner comparison above are kept for the record and are **replaced** by the results below.
+
+### What was built
+
+| Item | Change |
+|---|---|
+| 1, 2, 6 | One open-weight model, qwen4-35b-a3b at one service, in all four main arms on every test seed of T5 and T6: with and without retrieval, without validation, and as a ChatHTN-style baseline (A66, A67). A second model, qwen3.8-27b on Groq's free tier, repeats the arms as far as its daily allowance went (A62). Answers are stored and replayed |
+| 3 | Wider remedies after the ladder has failed: a late flight instead of a stopped bank, then full replanning |
+| 11 | A repair that breaks another aircraft's plan replans that aircraft with it (up to six); repaired steps are interleaved with the others' work; a joint rung replans interacting aircraft in three orders when all else is refused |
+| 4 | A deadline-aware scheduler (TOBT-ordered, just in time) and CP-SAT with an eighth of its work limit |
+| 5 | Automatic export to PDDL and HDDL; Fast Downward and PANDA run on it, their plans are checked in our model |
+| 7 | Banks that cannot be flown undisturbed are redrawn; the filter sees no disruption and no recovery method |
+| 8 | Visibility, minutes to the deadline and duty margins are written into the gap text. That alone left T6 at 0%; procedures are now also ranked by how close their actions are to the gap's goal |
+| 9 | T7: the crew has 40 minutes in hand instead of 15, so the late landing raises the gap and not ordinary congestion. The home standby crew is then too late at 20 of 20 development and training seeds (10 to 35 minutes) and check 8 rejects it; before, it was admitted at 6 of 15 training seeds (A63) |
+| 10 | GRPO with temperature 1 or 2 and groups of 8 or 16; the policy is chosen on seeds 0-4 by a rule fixed beforehand (`scripts/pick_policy.py`) |
+| 12 | Every number names its basis (source, design or assumed); the assumed ones are swept (`docs/PARAMETERS.md`) |
+| 13 | The laboratory rebuilt on the v3 core (L1-L10), the warehouse with random times and deadlines, and policies transferred between domains |
+| 14 | No wall-clock limit anywhere, no copied episodes, trace hashes compared on reruns |
+| 15 | Flights that left in time come first; results on all seeds and on the seeds whose undisturbed bank completes |
+| 16 | Pinned packages, one reproduction script, a manifest with checksums, citation file. Publishing and the DOI are for the authors |
+
+### Results: retrieval (item 8)
+
+150 training gaps with an admitted repair. Shown = a clause that covers the repair is among the four in the prompt.
+
+| Ranking | All | T1 | T3 | T4 | T5 | T6 | T7 | T9 | T10 |
+|---|---|---|---|---|---|---|---|---|---|
+| Text only (with the numbers) | 68% | 58% | 100% | 0% | 100% | 0% | 100% | 72% | 100% |
+| Text and distance to the goal | 100% | 100% | 100% | 100% | 100% | 100% | 100% | 100% | 100% |
+
+The ranking was chosen on these same training gaps, so 100% is not an estimate for new gaps; the live LLM arms on seeds 20-39 are the test.
+
+### Results: policy training (item 10)
+
+49 gaps of the development seeds 0-4, every proposal judged by all ten checks.
+
+| Policy | First proposal admitted | Any of eight | Groups with a signal |
+|---|---|---|---|
+| Untrained | 5 | 7 | - |
+| SFT (chosen) | 41 | 48 | - |
+| SFT + DPO | 31 | 39 | - |
+| SFT + GRPO, T=1, G=8 | 41 | 47 | 43% |
+| SFT + GRPO, T=2, G=8 | 41 | 47 | 64% |
+| SFT + GRPO, T=1, G=16 | 41 | 48 | 47% |
+| SFT + GRPO, T=2, G=16 | 41 | 48 | 74% |
+
+More exploration gave GRPO more groups to learn from, as intended, but no better policy. SFT is used in the campaign.
+
+### Results: laboratory and warehouse (item 13)
+
+Seeds 20-39, 280 episodes per arm. Every family ends the same way on every seed (one exception), so the evidence is 14 families, not 280 independent episodes.
+
+| Arm | Laboratory completed (of 200) | Warehouse completed (of 80) | Rule broken |
+|---|---|---|---|
+| Static | 0 | 0 | 0 |
+| Full replanning | 40 | 20 | 0 |
+| Shortest repair, no validation | 61 | 60 | 159 |
+| Symbolic ladder | 160 | 80 | 0 |
+| Ladder + policy trained on the other domains | 180 | 80 | 0 |
+| Ladder + exhaustive reference | 180 | 80 | 0 |
+
+L10 (20 episodes) has no admissible repair and must stop. The transferred policy adds L9, which search does not solve.
+
+<!-- v3.3 results: generated -->
+### What the v3.3 results show
+
+- **Main result.** On the 199 paired disrupted banks of seeds 20-39 the complete system got 95% of the scheduled flights out in time and completed 194 banks; full replanning 26% and 43, static execution 16% and 23 (tables below).
+- **Wider remedies (item 3).** Letting a flight leave late saved 4 banks (T3 seed 28, T9 seeds 28 and 30, T10 seed 33), too few to be significant after Holm's adjustment (p = 0.75). Joint repair and full replanning as the last symbolic step changed no episode (identical traces in all 199).
+- **A false refusal (A68).** In T5 seed 26 check 10 refused the correct MEL repair because the planner cannot plan baggage loading with loaders already standing at the aircraft; the unvalidated arms executed it and completed the bank. Disclosed, not fixed after the test.
+- **Learned methods** repaired 206 of the complete system's 216 method gaps; the policy and the LLM are needed only for kinds of gap not seen in training.
+- **Validation (item 2).** The trained policy completes 192 banks unchecked against 194 checked; 11 of its 49 unchecked repairs would have been refused. Every one of the untrained policy's 82 unchecked repairs would have been refused, and all its 39 banks stop either way. No unchecked repair contained a step that breaks a rule (none refused at check 5).
+- **Live LLM (item 1).** qwen4-35b-a3b (one model, one service, every test seed of T5 and T6) completes 38 of 39 banks with retrieval and 38 without; retrieval cuts the time per call from 32.5 s to 8.2 s (2,081 against 425 tokens written). Unchecked it completes 39 of 39: its one refused repair is the T5 seed 26 repair above. qwen3.8-27b on Groq completed 27 of the 28 banks its free allowance covered.
+- **ChatHTN-style baseline (item 6).** Same model: 35 of 39 banks. In 2 T6 banks it waived the deferred autoland item on the record and dispatched; only check 7 of the full validator would have refused that. Its first repair changes a median of 48% of the remaining plan, against 5% for the ladder's local repair. Two cases where it stopped without asking the model were fixed in the baseline's favour (A67).
+- **Other planners (item 5).** Our A* and GBFS planned no bank within five minutes, not even one aircraft; Fast Downward (LAMA, GBFS with h_FF) planned 4 of 5 one-aircraft banks and ran out of its 3 GB grounding every two-aircraft bank. PANDA given our methods made totally ordered planned every bank, the full one in a median of 12 s against 0.5 s for our planner: the methods make the bank plannable. At the 49 development gaps the goal-count searches repaired 13-14 (bounded search 38, the trained policy 48); Fast Downward's grounding of the whole bank did not finish within 30 s at any gap.
+- **Unseen families.** Trained without its family, the policy repairs 37 of 49 development gaps against 48; 10 of the 11 lost gaps are T5 and T6, whose repairs occur in no other family.
+- **Transfer between domains (item 13).** A policy trained only on the other two domains, with features that name nothing in any domain, repaired more method gaps than an untrained one in all three domains (within eight proposals: apron 144 against 39 of 218, laboratory 136 against 103 of 205, warehouse 89 against 66 of 123), and in the laboratory exactly the gaps the laboratory's own policy repaired. In the apron and the warehouse it stayed below the domain's own policy (189 and 115).
+- **Sensitivity (item 12).** In all 19 settings of the assumed values (the base values, and nine values each set low and high) the complete system completes 29 or 30 of the 30 disrupted banks and full replanning 6. Halving the delay limit lowers the flights counted in time from 314 to 270 of 320.
+- **Determinism (item 14).** 96 of 96 episodes run a second time, under full load, repeat with identical trace hashes.
+
+### Results: test campaign (items 3, 7, 9, 11, 14, 15)
+
+Seeds 20-39, 199 disrupted banks per arm; left out for every arm because no plan exists before the disruption: T6 seed 34 (A65). A flight is in time if it leaves within 60 minutes of its target.
+
+| Arm | Flights out in time (95% CI) | Banks completed (95% CI) | Flyable seeds: flights, banks | Off-block delay |
+| --- | --- | --- | --- | --- |
+| Static HTN | 361/2236 (16%; 12-21) | 23/199 (12%; 8-17) | 16%, 12% | 15.2 min |
+| Full replanning | 571/2236 (26%; 20-31) | 43/199 (22%; 16-28) | 26%, 22% | 13.3 min |
+| Policy without validation | 2123/2236 (95%; 93-97) | 192/199 (96%; 93-98) | 95%, 96% | 13.9 min |
+| Symbolic ladder only | 1720/2236 (77%; 71-82) | 156/199 (78%; 72-84) | 77%, 78% | 13.9 min |
+| Library search | 1932/2236 (86%; 82-90) | 175/199 (88%; 83-92) | 86%, 88% | 13.8 min |
+| Without learned methods | 2131/2236 (95%; 93-97) | 194/199 (98%; 94-99) | 95%, 98% | 13.9 min |
+| Without the wider remedies | 2104/2236 (94%; 91-96) | 190/199 (96%; 92-98) | 94%, 96% | 13.9 min |
+| Without joint repair | 2131/2236 (95%; 93-97) | 194/199 (98%; 94-99) | 95%, 98% | 13.9 min |
+| Without replanning | 2131/2236 (95%; 93-97) | 194/199 (98%; 94-99) | 95%, 98% | 13.9 min |
+| **Complete system** | 2131/2236 (95%; 93-97) | 194/199 (98%; 94-99) | 95%, 98% | 13.9 min |
+| Exhaustive reference | 2131/2236 (95%; 93-97) | 194/199 (98%; 94-99) | 95%, 98% | 13.9 min |
+| No disruption (reference) | 225/225 (100%) | 20/20 (100%) | - | 11.6 min |
+
+Paired comparisons (exact McNemar for banks, Wilcoxon for flights, Holm-adjusted):
+
+| Arm compared | Banks only the first / only the second completed | Difference (95% CI) | p | Flights per bank | p |
+| --- | --- | --- | --- | --- | --- |
+| Complete system / Static HTN | 171 / 0 | +85.9 points (+81.1 to +90.8) | 6.7 × 10⁻⁵¹ | +8.89 | 4.9 × 10⁻²⁹ |
+| Complete system / Full replanning | 151 / 0 | +75.9 points (+69.9 to +81.8) | 6.3 × 10⁻⁴⁵ | +7.84 | 6.1 × 10⁻²⁶ |
+| Complete system / Without the wider remedies | 4 / 0 | +2.0 points (+0.1 to +4.0) | 0.750 | +0.14 | 0.750 |
+| Complete system / Without joint repair | 0 / 0 | +0.0 points (+0.0 to +0.0) | 1 | +0.00 | 1 |
+| Complete system / Without replanning | 0 / 0 | +0.0 points (+0.0 to +0.0) | 1 | +0.00 | 1 |
+| Complete system / Without learned methods | 0 / 0 | +0.0 points (+0.0 to +0.0) | 1 | +0.00 | 1 |
+| Complete system / Symbolic ladder only | 38 / 0 | +19.1 points (+13.6 to +24.6) | 5.8 × 10⁻¹¹ | +2.07 | 5.2 × 10⁻⁷ |
+| Without learned methods / Policy without validation | 3 / 1 | +1.0 points (-1.0 to +3.0) | 1 | +0.04 | 1 |
+| Complete system / Library search | 19 / 0 | +9.5 points (+5.5 to +13.6) | 2.7 × 10⁻⁵ | +1.00 | 2.7 × 10⁻⁵ |
+| Complete system / Exhaustive reference | 0 / 0 | +0.0 points (+0.0 to +0.0) | 1 | +0.00 | 1 |
+
+### Results: schedulers (item 4)
+
+| Scheduler | Flights out in time | Banks completed | Within 15 min of target | Mean off-block delay | Scheduling time per bank |
+| --- | --- | --- | --- | --- | --- |
+| CP-SAT | 2356/2461 (96%) | 214/219 (98%) | 59% | 13.7 min | 49.9 s |
+| CP-SAT, an eighth of the limit | 2350/2461 (96%) | 213/219 (97%) | 59% | 13.6 min | 47.3 s |
+| TOBT-ordered, just in time | 2225/2461 (90%) | 208/219 (95%) | 51% | 19.7 min | 4.5 s |
+| First come, first served | 2090/2461 (85%) | 198/219 (90%) | 49% | 19.3 min | 3.8 s |
+| Planner's units, at once | 1384/2461 (56%) | 135/219 (62%) | 45% | 25.0 min | 3.4 s |
+
+### Results: live language models (items 1, 2, 6)
+
+T5 and T6 only, the families whose gaps reach the last rung. The main model, qwen4-35b-a3b, ran every test seed; qwen3.8-27b on Groq's free tier only as many as its daily allowance covered.
+
+| Arm | Banks completed | Symbolic ladder, same banks | Learned policy, same banks | Flights out in time | LLM calls | Invalid repairs executed |
+| --- | --- | --- | --- | --- | --- | --- |
+| qwen4-35b-a3b with retrieval | 38/39 (97%) | 0/39 (0%) | 38/39 (97%) | 414/436 (95%) | 46 | 0 |
+| qwen4-35b-a3b without retrieval | 38/39 (97%) | 0/39 (0%) | 38/39 (97%) | 414/436 (95%) | 50 | 0 |
+| qwen4-35b-a3b with retrieval, no validation | 39/39 (100%) | 0/39 (0%) | 38/39 (97%) | 423/436 (97%) | 39 | 1 |
+| ChatHTN-style baseline (qwen4-35b-a3b) | 35/39 (90%) | 0/39 (0%) | 38/39 (97%) | 412/436 (94%) | 65 | 0 |
+| qwen3.8-27b with retrieval | 27/28 (96%) | 0/28 (0%) | 27/28 (96%) | 304/323 (94%) | 35 | 0 |
+| qwen3.8-27b with retrieval, no validation | 18/18 (100%) | 0/18 (0%) | 17/18 (94%) | 204/212 (96%) | 18 | 1 |
+| Untrained policy | 0/39 (0%) | 0/39 (0%) | 38/39 (97%) | 3/436 (1%) | - | 0 |
+| Untrained policy, no validation | 0/39 (0%) | 0/39 (0%) | 38/39 (97%) | 3/436 (1%) | - | 82 |
+
+### Results: planners written by others (item 5)
+
+Banks planned from scratch within five minutes, five development seeds per size.
+
+| Planner | 1 aircraft | 2 aircraft | 4 aircraft | 15 aircraft |
+| --- | --- | --- | --- | --- |
+| **HTN planner (this work)** | 5/5 (0.0 s) | 5/5 (0.1 s) | 5/5 (0.1 s) | 5/5 (0.5 s) |
+| A*, goal count | 0/5 | not run | not run | not run |
+| GBFS, goal count | 0/5 | not run | not run | not run |
+| GBFS, h_add | 0/5 | not run | not run | not run |
+| Fast Downward, LAMA (first plan) | 4/5 (12 s) | 0/5 | not run | not run |
+| Fast Downward, GBFS with h_FF | 4/5 (12 s) | 0/5 | not run | not run |
+| Fast Downward, A* with LM-cut (optimal) | 0/5 | not run | not run | not run |
+| PANDA, GBFS, our methods | 3/5 (19 s) | 2/5 (305 s) | 1/5 (305 s) | 0/5 |
+| PANDA, GBFS, methods made totally ordered | 5/5 (0.3 s) | 5/5 (0.9 s) | 5/5 (2.0 s) | 5/5 (12 s) |
+| PANDA, A*, our methods | 0/5 | not run | not run | not run |
+| PANDA, A*, methods made totally ordered | 4/5 (35 s) | 0/5 | not run | not run |
+
+### Results: unseen families
+
+| Family | Gaps | Seen in training | Left out | Bounded search | Untrained |
+| --- | --- | --- | --- | --- | --- |
+| T1 | 7 | 7 (7) | 7 (2) | 7 | 0 (0) |
+| T3 | 5 | 5 (1) | 5 (0) | 5 | 0 (0) |
+| T4 | 5 | 5 (5) | 5 (5) | 5 | 5 (5) |
+| T5 | 5 | 5 (5) | 0 (0) | 0 | 0 (0) |
+| T6 | 5 | 5 (5) | 0 (0) | 0 | 0 (0) |
+| T7 | 5 | 5 (5) | 5 (5) | 5 | 1 (0) |
+| T9 | 12 | 11 (8) | 11 (9) | 11 | 0 (0) |
+| T10 | 5 | 5 (5) | 4 (1) | 5 | 0 (0) |
+| All | 49 | 48 (41) | 37 (22) | 38 | 6 (5) |
+
+### Measured cost
+
+| Part | Cost |
+| --- | --- |
+| Planning a full bank (HTN planner) | median 0.54 s |
+| One CP-SAT schedule, mean over an episode | median 1.6 s of CPU time; 90% below 3.2 s |
+| Schedules per episode | median 34 |
+| Bounded search at a gap, with validation | median 1.3 s |
+| RL-1 at a gap, up to 8 proposals with validation | median 1.1 s |
+| One call to qwen3.8-27b | mean 4,349 tokens read, 929 written; 2.8 s |
+| One call to qwen4-35b-a3b | mean 4,361 tokens read, 425 written; 8.2 s |
+| One GRPO epoch (1,248 validated repairs) | 17 minutes |
+
+<!-- end of generated results -->

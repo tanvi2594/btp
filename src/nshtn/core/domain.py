@@ -33,6 +33,9 @@ class DomainError(ValueError):
     pass
 
 
+NumericTextFn = Callable[[State, tuple[str, ...]], list[str]]
+
+
 class Domain:
     def __init__(
         self,
@@ -46,8 +49,10 @@ class Domain:
         params: Mapping[str, Any] | None = None,
         conditions: ConditionsFn | None = None,
         durations: DurationFn | None = None,
+        numeric_text: NumericTextFn | None = None,
     ) -> None:
         self.name = name
+        self._numeric_text = numeric_text
         self.types = {t.name: t for t in types}
         self.predicates = {p.name: p for p in predicates}
         self.actions = {a.name: a for a in actions}
@@ -117,6 +122,11 @@ class Domain:
         if self._durations is not None:
             return self._durations(action, state)
         return self.actions[action.name].duration
+
+    def numeric_text(self, state: State, args: tuple[str, ...]) -> list[str]:
+        """The numeric state that matters to a task on ``args``, in words (visibility,
+        alerts, margins): facts alone do not show it, and rules depend on it."""
+        return self._numeric_text(state, args) if self._numeric_text else []
 
     def rule_context(self, state: State) -> RuleContext:
         conditions = self._conditions(state) if self._conditions else {}

@@ -181,7 +181,7 @@ def repair_worker(family_id: str, seed: int, wall_s: float) -> dict[str, Any]:
     family = load_family(FAMILIES / f"{family_id}.yaml")
     settings = load_repair_settings()
     fz = Featurizer(domain)
-    policy = LinearPolicy.load(Path("runs/rl/grpo_sft.npz"))
+    policy = LinearPolicy.load(Path("runs/v33/rl/policy.npz"))
     rng = np.random.default_rng(1000 * seed + sum(map(ord, family_id)))
     rows: list[dict[str, Any]] = []
 
@@ -287,23 +287,32 @@ def repair_worker(family_id: str, seed: int, wall_s: float) -> dict[str, Any]:
 
 
 def cmd_plan(args: argparse.Namespace) -> None:
+    """Size by size. A search that solved no bank of one size is not run on larger banks (the
+    same rule as for the external planners, scripts/run_planners.py); the HTN planner comes last."""
     OUT.mkdir(parents=True, exist_ok=True)
     path = OUT / "plan.jsonl"
-    done = set()
+    solved: dict[tuple[int, int, str], bool] = {}
     if path.exists():
         for line in path.read_text(encoding="utf-8").splitlines():
             r = json.loads(line)
-            done.add((r["tails"], r["seed"], r["method"]))
-    methods = ["htn", *(f"{a}/{h}" for a, h in BASELINES)]
-    jobs = [(t, s, m) for t in SIZES for s in SEEDS for m in methods if (t, s, m) not in done]
-    jobs.sort(key=lambda j: j[2] == "htn")  # the long searches first
+            solved[(r["tails"], r["seed"], r["method"])] = bool(r.get("solved"))
+    searches = [f"{a}/{h}" for a, h in BASELINES]
+
+    def hopeless(tails: int, method: str) -> bool:
+        return any(all(solved.get((t, s, method)) is False for s in SEEDS) for t in SIZES if t < tails)
+
     with ProcessPoolExecutor(args.workers) as pool, path.open("a", encoding="utf-8") as fh:
-        futs = [pool.submit(plan_worker, t, s, m, args.wall_s) for t, s, m in jobs]
-        for f in as_completed(futs):
-            r = f.result()
-            fh.write(json.dumps(r) + "\n")
-            fh.flush()
-            print(r["method"], r["tails"], r["seed"], r.get("solved"), r.get("wall_s"), r.get("nodes"), flush=True)
+        for tails, methods in [*((t, searches) for t in SIZES), *((t, ["htn"]) for t in SIZES)]:
+            run_now = [m for m in methods if not hopeless(tails, m)]
+            for m in set(methods) - set(run_now):
+                print(m, tails, "not run: nothing solved on smaller banks", flush=True)
+            jobs = [(tails, s, m) for s in SEEDS for m in run_now if (tails, s, m) not in solved]
+            for f in as_completed([pool.submit(plan_worker, *job, args.wall_s) for job in jobs]):
+                r = f.result()
+                solved[(r["tails"], r["seed"], r["method"])] = bool(r.get("solved"))
+                fh.write(json.dumps(r) + "\n")
+                fh.flush()
+                print(r["method"], r["tails"], r["seed"], r.get("solved"), r.get("wall_s"), r.get("nodes"), flush=True)
 
 
 def cmd_prefix(args: argparse.Namespace) -> None:

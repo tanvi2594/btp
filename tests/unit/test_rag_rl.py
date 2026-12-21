@@ -11,13 +11,14 @@ from test_repair_toy import CTX, DELIVER, GOOD, ToySite
 
 import toydomain as toy
 from nshtn.core.actions import GroundAction as GA
+from nshtn.core.state import pos
 from nshtn.core.tasks import TaskInstance
 from nshtn.domains.apron.config import load_apron
 from nshtn.domains.apron.domain import build_domain
 from nshtn.paths import domain_config_dir
 from nshtn.repair.compiler import compile_method, ground_learned, install
 from nshtn.repair.ladder import Ladder, LadderConfig
-from nshtn.repair.memory import MemoryIndex, build_cases
+from nshtn.repair.memory import MemoryIndex, build_cases, gap_text
 from nshtn.repair.proposal import Proposal
 from nshtn.repair.recorder import CaseRecorder, iter_gaps
 from nshtn.repair.validator import Validator
@@ -111,6 +112,29 @@ def test_procedures_cover_every_action_and_prohibit_the_traps() -> None:
     assert corpus.grounding_check([GA("declare_fuel_complete", ("V1",))]) is not None
     assert corpus.grounding_check([GA("swap_tail", ("V1", "S", "A320N")), GA("confirm_dispatch", ("V1",))]) is None
     assert corpus.search("task transit unusual mel_open", k=2)[0].id == "MEL-01"
+
+
+def test_a_procedure_is_found_by_what_its_actions_can_reach() -> None:
+    """The words of a T6 gap fit other MEL clauses better than the tail swap; the actions'
+    distance to the goal brings it into the few that are shown."""
+    corpus = load_corpus(domain_config_dir("apron") / "v0" / "procedures.yaml", build_domain(load_apron().cfg))
+    text = (  # as a recorded T6 gap gives it
+        "task dispatch_check methods m m_done | goal dispatchable | unmet dispatchable | rules C6 reads "
+        "airstart_connected mel_deferred mel_open swapped_to | unusual ac_on_stand assigned_stand bags_loaded boarded "
+        "chocks_in crew_assigned deboarded engines_off loadsheet_issued loadsheet_signed mel_deferred mel_open "
+        "on_blocks tsat_published unloaded | lacks  | conditions  | numeric low visibility procedures "
+        "(LVP) in force, RVR 300 m: CAT IIIB departures only, autoland and a "
+        "CAT IIIB crew required; 115 min left to the off-block deadline"
+    )
+    assert "MEL-03" not in [c.id for c in corpus.search(text, k=4)]
+    assert "MEL-03" in [c.id for c in corpus.search(text, k=4, actions=["confirm_dispatch", "swap_tail", "pushback"])]
+    assert corpus.search(text, k=4, actions=[]) == corpus.search(text, k=4)
+
+
+def test_the_gap_text_does_not_depend_on_the_order_of_a_set() -> None:
+    goal = [*toy.build_repair().task_goal(DELIVER), pos("at", "u", "shop"), pos("painted", "t")]
+    texts = {gap_text(CTX.domain, DELIVER, g, CTX.state) for g in (goal, goal[::-1], [*goal[1:], goal[0]])}
+    assert len(texts) == 1
 
 
 # ---- RL-1 ---------------------------------------------------------------------------

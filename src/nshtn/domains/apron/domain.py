@@ -25,6 +25,7 @@ move an action to another compatible unit of the same fleet.
 from __future__ import annotations
 
 import itertools
+import math
 from collections.abc import Iterator, Sequence
 from typing import Any
 
@@ -37,7 +38,7 @@ from nshtn.core.state import Literal, Predicate, Role, State, TypeDef, neg, pos
 from nshtn.core.tasks import TaskSchema
 from nshtn.domains.apron.config import ApronConfig
 from nshtn.domains.apron.model import FLEET_SUPPLIER, FUELLERS, UNIT_FLEETS, ApronModel
-from nshtn.domains.apron.rules import RULES, c7_stand, unit_compatibility, visit_type
+from nshtn.domains.apron.rules import RULES, c7_stand, projected_offblock, unit_compatibility, visit_type
 
 # ---- types and predicates ------------------------------------------------------------
 
@@ -1629,6 +1630,33 @@ def conditions(state: State) -> dict[str, Any]:
     }
 
 
+def numeric_text(state: State, args: tuple[str, ...]) -> list[str]:
+    """What the numbers say about a gap on these arguments: low visibility, an alert, a crew
+    past its duty limit, the time left to the off-block deadline (PLAN.md A49)."""
+    out: list[str] = []
+    if state.fluent("lvp", default=False):
+        out.append(
+            f"low visibility procedures (LVP) in force, RVR {state.fluent('rvr_m', default=0)} m: "
+            "CAT IIIB departures only, autoland and a CAT IIIB crew required"
+        )
+    level = int(state.fluent("alert_level", default=0) or 0)
+    if level > 0:
+        out.append(f"thunderstorm alert level {level}")
+    for visit in (a for a in args if state.objects.get(a) == "visit"):
+        offblock = projected_offblock(state, visit)
+        for _, _, crew in sorted(a for a in state.facts_of("crew_assigned") if a[1] == visit):
+            limit = state.fluent("max_offblock", crew)
+            if isinstance(limit, int | float) and offblock > limit:
+                out.append(
+                    f"assigned crew {crew} beyond its duty limit by {math.ceil((offblock - limit) / 60)} min "
+                    "at the projected off-block time"
+                )
+        deadline = state.fluent("offblock_deadline", visit)
+        if isinstance(deadline, int | float) and not state.fluent("c10_waived", visit):
+            out.append(f"{math.floor((deadline - state.time) / 60)} min left to the off-block deadline of {visit}")
+    return out
+
+
 def duration_fn(cfg: ApronConfig, schemas: dict[str, ActionSchema]) -> DurationFn:
     def duration(action: GroundAction, state: State) -> DurationSpec:
         base = schemas[action.name].duration
@@ -1675,4 +1703,5 @@ def build_domain(cfg: ApronConfig) -> Domain:
         params={"config": cfg},
         conditions=conditions,
         durations=duration_fn(cfg, {s.name: s for s in schemas}),
+        numeric_text=numeric_text,
     )

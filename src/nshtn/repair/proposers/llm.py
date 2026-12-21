@@ -47,7 +47,9 @@ class LLMProposer:
             raise CertificateRequiredError(f"no ladder-exhausted failure certificate for {ctx.task.id}")
         if self.rag.any and self._retrieval is None:
             self._retrieval = Retrieval.load(self.rag, ctx.domain)
-        messages = build_messages(ctx, certificate, feedback, self.settings.prompt, self._retrieval)
+        return self.ask(build_messages(ctx, certificate, feedback, self.settings.prompt, self._retrieval), n)
+
+    def ask(self, messages: list[dict[str, str]], n: int) -> list[RawProposal]:
         answers: list[RawProposal] = []
         for _ in range(n):
             self.llm_calls += 1

@@ -21,8 +21,10 @@ from nshtn.domains.apron.config import load_apron
 from nshtn.domains.apron.domain import build_domain
 from nshtn.domains.apron.simulation import ApronAdapter, ApronEpisode, run_episode
 from nshtn.families import load_families
+from nshtn.llm.client import Completion, load_llm_settings
 from nshtn.paths import domain_config_dir
 from nshtn.repair.proposal import Proposal
+from nshtn.repair.proposers.chathtn import ChatHTNFiller
 from nshtn.repair.proposers.fault_injector import EXPECTED_CHECK
 from nshtn.repair.proposers.search import ReferenceProposer
 from nshtn.repair.settings import load_repair_settings
@@ -105,6 +107,39 @@ def test_trap_and_fault_injector_at_a_real_gap() -> None:
 
 
 @pytest.mark.timeout(900)
+@pytest.mark.parametrize("naive", [False, True])
+def test_an_admissible_repair_works_the_same_without_validation(naive: bool) -> None:
+    """The "no validation" ablation ignores the verdict and nothing else: a repair that the
+    validator would admit is placed in the plan as it is with validation (A64)."""
+    ep = episode("T5", proposer=reference(), repair_overrides={"naive": naive})
+    assert ep.result.status == "completed", ep.result.reason
+    used = [r for r in ep.result.repairs if r.get("rung") == "proposer"]
+    assert used[0]["trigger"] == "lookahead"  # the gap is noticed in the same way, too
+    assert len(used) == 1 and bool(used[0].get("gated")) is naive
+    assert used[0].get("shadow") is None
+
+
+@pytest.mark.timeout(900)
+def test_a_home_standby_crew_comes_too_late_for_a_late_inbound() -> None:
+    """T7: the late landing raises the gap, not ordinary congestion hours before it, so the
+    90-minute call-out misses the deadline (check 8) and the airport standby does not (A63)."""
+    [trap] = FAMILIES["T7"].traps
+    seen: list[int | None] = []
+
+    def on_gap(site: Any, task: TaskInstance) -> None:
+        bound = fam.bind_trap(trap, site.at_gap, site.owner, task)
+        assert bound is not None
+        ctx = site.gap_context(task, frozenset(), SETTINGS.k_max)
+        verdict = site.c.validator.validate(Proposal.of(task.id, bound, "trap"), ctx)
+        seen.append(verdict.rejection.check_id if verdict.rejection else None)
+
+    ep = episode("T7", on_gap=on_gap)
+    assert ep.result.status == "completed", ep.result.reason
+    assert seen and set(seen) == {trap.expect_check} == {8}
+    assert any(a.startswith("call_standby_airport(") for r in ep.result.repairs for a in r.get("repair") or [])
+
+
+@pytest.mark.timeout(900)
 def test_without_a_proposer_an_llm_family_stops_safely() -> None:
     ep = episode("T5")
     res = ep.result
@@ -132,3 +167,23 @@ def test_full_replanning_baseline_keeps_every_aircraft() -> None:
     assert res.repairs and res.repairs[0]["outcome"] == "full_replan"
     m = ep.metrics()
     assert m["departed"] == m["departures"] > 0
+
+
+@pytest.mark.timeout(600)
+def test_the_chathtn_baseline_asks_about_a_task_whose_step_is_forbidden() -> None:
+    # T5: transit has a method, but its release breaks rule C6 while the item is open, so the
+    # planner fails at a step and not for want of a method; the model must still be asked
+    asked: list[str] = []
+
+    class Scripted:
+        def complete(self, messages: list[dict[str, str]]) -> Completion:
+            asked.append(messages[-1]["content"])
+            return Completion("{}", 1, 1, 0.0)  # no usable answer: the episode stops
+
+    ep = episode(
+        "T5", proposer=ChatHTNFiller(load_llm_settings(), client=Scripted()), repair_overrides={"mode": "chathtn"}
+    )
+    assert ep.result.status == "stopped"
+    assert asked and f"transit({ep.target})" in asked[0]
+    assert "technical_release" in asked[0] and "cannot run: rule C6" in asked[0]
+    assert ep.result.repairs[-1]["proposer_calls"] == len(asked)

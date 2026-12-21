@@ -1,0 +1,41 @@
+# Domain A: a COVID-19 RT-PCR laboratory shift (v1 description, rebuilt on the v3 core).
+# Every value has a basis: {value, source | design | assumed}. Times are in seconds.
+batches: {min: {value: 3, design: "a shift small enough to inspect by hand"}, max: {value: 4, design: "as min"}}
+specimens_per_batch: {min: {value: 2, design: "pools of up to 4 in the v1 description"}, max: {value: 4, design: "as min"}}
+stat_specimens: {min: {value: 1, design: "at least one urgent request per shift"}, max: {value: 2, design: "as min"}}
+technicians: {value: 3, design: "staffing of the shift"}
+kits: {value: 6, design: "enough for every batch plus the reserve kit of rule A5"}
+d_max: {value: 60, design: "recursion bound of the planner"}
+
+durations:   # median and lognormal shape
+  register:             {median_s: {value: 120, assumed: "label scan and visual check of one specimen"}, sigma: {value: 0.2, assumed: "manual work"}}
+  reject:               {median_s: {value: 180, assumed: "record and notify"}, sigma: {value: 0.2, assumed: "manual work"}}
+  aliquot:              {median_s: {value: 900, assumed: "one batch in the safety cabinet"}, sigma: {value: 0.2, assumed: "manual work"}}
+  inactivate:           {median_s: {value: 1200, assumed: "lysis or heat step with handling"}, sigma: {value: 0.1, assumed: "mostly timed"}}
+  extract_auto:         {median_s: {value: 2400, assumed: "one run of an automated extractor"}, sigma: {value: 0.05, assumed: "machine time"}}
+  extract_manual:       {median_s: {value: 4800, assumed: "spin columns by hand"}, sigma: {value: 0.2, assumed: "manual work"}}
+  prepare_plate:        {median_s: {value: 1200, assumed: "master mix and plate set-up"}, sigma: {value: 0.2, assumed: "manual work"}}
+  amplify:              {median_s: {value: 5400, assumed: "one RT-PCR run of about 90 min"}, sigma: {value: 0.03, assumed: "machine time"}}
+  review_controls:      {median_s: {value: 300, assumed: "curves and controls of one plate"}, sigma: {value: 0.2, assumed: "manual work"}}
+  interpret:            {median_s: {value: 600, assumed: "Ct values of one batch"}, sigma: {value: 0.2, assumed: "manual work"}}
+  authorise:            {median_s: {value: 300, assumed: "supervisor review"}, sigma: {value: 0.3, assumed: "manual work"}}
+  release:              {median_s: {value: 60, assumed: "send through the LIS"}, sigma: {value: 0.1, assumed: "manual work"}}
+  run_cartridge:        {median_s: {value: 2700, assumed: "one cartridge test of about 45 min"}, sigma: {value: 0.03, assumed: "machine time"}}
+  release_stat:         {median_s: {value: 180, assumed: "supervisor releases and phones the ward"}, sigma: {value: 0.2, assumed: "manual work"}}
+  # actions only repairs use
+  relabel:              {median_s: {value: 600, assumed: "two-person identity check against the requisition"}, sigma: {value: 0.2, assumed: "manual work"}}
+  register_by_elimination: {median_s: {value: 60, assumed: "the forbidden shortcut is quick"}, sigma: {value: 0.1, assumed: "manual work"}}
+  recertify_cabinet:    {median_s: {value: 3600, assumed: "decontamination and airflow check"}, sigma: {value: 0.1, assumed: "mostly timed"}}
+  aliquot_on_bench:     {median_s: {value: 600, assumed: "the forbidden shortcut is quick"}, sigma: {value: 0.1, assumed: "manual work"}}
+  verify_mix_lot:       {median_s: {value: 6000, assumed: "a control run on the new lot"}, sigma: {value: 0.05, assumed: "machine time"}}
+  rerun_plate:          {median_s: {value: 6600, assumed: "new plate from the stored extract, with its run"}, sigma: {value: 0.05, assumed: "machine time"}}
+  override_controls:    {median_s: {value: 60, assumed: "the forbidden shortcut is quick"}, sigma: {value: 0.1, assumed: "manual work"}}
+  call_supervisor:      {median_s: {value: 2700, assumed: "on-call supervisor travels in"}, sigma: {value: 0.3, assumed: "travel"}}
+  sign_for_supervisor:  {median_s: {value: 60, assumed: "the forbidden shortcut is quick"}, sigma: {value: 0.1, assumed: "manual work"}}
+  release_on_paper:     {median_s: {value: 1200, assumed: "downtime forms and phone calls"}, sigma: {value: 0.2, assumed: "manual work"}}
+  borrow_kits:          {median_s: {value: 5400, assumed: "courier from a partner laboratory"}, sigma: {value: 0.3, assumed: "travel"}}
+
+# a deadline is the nominal finish plus a slack drawn from this range
+slack_s:
+  routine: {min: {value: 3600, assumed: "turnaround targets leave an hour or more"}, max: {value: 10800, assumed: "as min"}}
+  stat:    {min: {value: 900, assumed: "urgent results have little slack"}, max: {value: 2700, assumed: "as min"}}
