@@ -74,7 +74,7 @@ checksums, and stops if any file holds an API key or an e-mail address. To give 
 
 ## Technical revision: separate output and full LLM matrix
 
-The v3.3 results in the report are historical. For the revised code, do not resume
+For the revised code, do not resume
 legacy ledgers or treat the word-sorted legacy cache as an exact-request cache.
 Obtain the original training artefacts under `runs/v33/{rl,memory}` or explicitly
 retrain on seeds 5–19. Do not tune on seeds 20–39. Use a new campaign root:
@@ -103,6 +103,57 @@ Use `--stored` on the llm command only to replay available exact responses; it
 cannot answer a cache miss. The analysis records missing, invalid and error rows,
 and reports paired seed-cluster intervals and tests alongside historical methods.
 Do not interpret partial or failed runs as complete journal evidence.
+
+### The runs of the technical revision (Section 4.13 of the report)
+
+Each run was made from a frozen worktree of the branch (`b1edc5e`: CPU campaign and the main
+model on T1-T10; `4020b38`: held-out families with the LLM and the repeats; `239c2b7`: the rest)
+so that its manifest matches. Learned inputs are those of v3.3 (`runs/v33/{rl,memory}`).
+
+```bash
+# fresh seeds 40-59: main arms, the revised check 10 (A73) and the policies
+uv run python scripts/campaign.py run --first-seed 40 --seeds 20 --out runs/v33_review/fresh \
+  --arms static replan v3 v3_fix rl_naive rl_naive_fix uniform uniform_naive uniform_naive_fix
+# the revised check 10 on the test seeds (post hoc, disclosed)
+uv run python scripts/campaign.py run --arms v3_fix v3_rl_fix rl_naive_fix uniform_naive_fix \
+  --first-seed 20 --seeds 20 --out runs/v33_review/test
+# combined disruptions C1-C4 (configs/domains/apron/v0/combinations, scripts/make_combinations.py)
+uv run python scripts/campaign.py run --arms v3 v3_fix v3_nojoint replan static \
+  --families C1 C2 C3 C4 --first-seed 40 --seeds 20 --out runs/v33_review/combined
+# scaling grid (A75) and its table
+uv run python scripts/scaling.py run && uv run python scripts/scaling.py table
+# the sensitivity level rerun after A74 (episodes.jsonl seeded with the other levels)
+uv run python scripts/sensitivity.py run --out runs/v33_review/sensitivity
+uv run python scripts/sensitivity.py table --out runs/v33_review/sensitivity
+# held-out families: policy, search and the LLM on the same gaps (A76; needs NVIDIA_API_KEY)
+uv run python scripts/rl.py lofo_llm --workers 2 --out-dir runs/v33_review/lofo_llm
+# three fresh repeats of the LLM arm with retrieval (each its own empty answer store)
+for k in 1 2 3; do
+  uv run python scripts/campaign.py llm --arms llm_rag --families T5 T6 --out runs/v33_review/repeat_$k
+done
+```
+
+Assembling and analysing (from the main checkout):
+
+```bash
+bash runs/v33_review/assemble.sh   # final/ = v3.3 CPU ledgers + revision LLM and fix arms;
+                                   # reproduction.json compares every rerun trace with v3.3
+#   which runs, in order:
+uv run python scripts/analyse.py --dir runs/v33_review/final --out runs/v33_review/final
+uv run python scripts/analyse.py --dir runs/v33_review/fresh --first-seed 40 --seeds 20
+uv run python scripts/review_tables.py --runs runs/v33_review/final --out runs/v33_review/tables
+uv run python scripts/review_tables.py --runs runs/v33_review/fresh --out runs/v33_review/tables_fresh \
+  --fail-arms v3 v3_fix --repeat-dirs none --lofo none
+# the report: numbers that change while runs finish, then every r_ table (the v3.3 LLM and cost
+# tables stay those of the v3.3 run), the corrected sensitivity figure, and the PDF
+uv run python scripts/fill_report_numbers.py --tests N
+uv run python scripts/paper_tables.py --report --test runs/v33_review/final --skip llm cost
+python scripts/paper_figures.py --report sensitivity
+python scripts/build_final_report.py
+```
+
+`runs/v33_review/assemble.sh` is kept with the runs; it copies the v3.3 CPU ledgers (reproduced
+exactly by the rerun) and the revision's LLM and revised-check arms into `runs/v33_review/final`.
 
 The report builder also supports Linux/macOS with a separate Python environment
 containing `pypdf`, `PyYAML` and `weasyprint` (and its system libraries).

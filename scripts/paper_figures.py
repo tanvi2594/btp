@@ -300,7 +300,9 @@ def fig_transfer() -> None:
 
 def fig_sensitivity() -> None:
     """Flights out in time when the assumed values are scaled down and up."""
-    res = read(V33 / "sensitivity" / "summary.json")
+    # the rerun with the resources sweep scaled once (A74) where it exists, else the v3.3 run
+    revised = ROOT / "runs" / "v33_review" / "sensitivity" / "summary.json"
+    res = read(revised if revised.exists() else V33 / "sensitivity" / "summary.json")
     if not res:
         return print("skipped sensitivity: no summary")
     label = {
@@ -354,8 +356,17 @@ FIGURES = {
 
 
 def main() -> None:
-    for make in FIGURES.values():
-        make()
+    import argparse
+
+    ap = argparse.ArgumentParser()
+    ap.add_argument("names", nargs="*", help="figures to draw (default: all)")
+    ap.add_argument("--report", action="store_true", help="write into the final report's figures, not the paper's")
+    args = ap.parse_args()
+    if args.report:
+        mf.OUT = ROOT / "docs" / "final_report" / "figures"
+    for name, make in FIGURES.items():
+        if not args.names or name in args.names:
+            make()
 
 
 if __name__ == "__main__":

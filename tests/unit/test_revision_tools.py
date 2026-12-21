@@ -64,3 +64,34 @@ def test_sensitivity_scales_each_fleet_once() -> None:
 
     tug = next(f for f in sensitivity.scaled("resources", 1.2).fleets.fleets if f.id == "tug")
     assert tug.owners == {"H1": 2, "H2": 4}  # 3 x 1.2 = 3.6 -> 4; scaled twice it was 5
+
+
+def test_harm_label_skips_replanning_records() -> None:
+    """A proposal followed by a new branch and then the same gap again did not accomplish its task."""
+    import review_tables as rt
+
+    repairs = [
+        {"gap_task": "transit(V01a)", "gated": True, "shadow": 6},
+        {"gap_task": None, "outcome": "new_branch"},
+        {"gap_task": "transit(V01a)", "gated": True, "shadow": 6},
+        {"gap_task": None, "outcome": "safe_stop"},
+    ]
+    stopped = {"status": "stopped", "repairs": repairs}
+    assert rt.harmful(stopped, 0)
+    assert rt.harmful(stopped, 2)  # the last proposal of a bank that did not complete
+    done = {"status": "completed", "repairs": [{"gap_task": "a", "gated": True}, {"gap_task": "b", "gated": True}]}
+    assert not rt.harmful(done, 0) and not rt.harmful(done, 1)
+
+
+def test_traps_count_only_bound_traps_and_every_arm() -> None:
+    import review_tables as rt
+
+    shown = {"trap": "t", "bound": True, "proposal": ["x"], "expected": 8}
+    arms = {
+        "a": [{"family": "T7", "seed": 21, "traps": [{**shown, "check": 8}, {"trap": "u", "bound": False}]}],
+        "b": [{"family": "T7", "seed": 21, "traps": [{**shown, "check": None}]}],
+    }
+    t = rt.traps(arms)
+    assert t["presentations"] == 2 and t["unique"] == 1
+    assert t["caught"] == 0  # one arm admitted it
+    assert t["admitted_presentations"] == {"b T7/21 t": 1}

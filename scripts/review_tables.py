@@ -33,7 +33,7 @@ PARTS = [
     ("htn_plan", "All HTN planning"),
     ("schedule", "CP-SAT scheduling"),
     ("checks", "Validation (checks 1-10)"),
-    ("check_10", "of which check 10"),
+    ("check_8", "of which check 8 (schedule and rest of the plan; check 10 reuses it)"),
     ("recovery", "Recovery (ladder and replanning)"),
     ("prompt_and_retrieval", "Prompt and retrieval"),
     ("llm_fresh", "LLM answers (fresh)"),
@@ -53,7 +53,9 @@ def harmful(r: dict[str, Any], i: int) -> bool:
     by the lookahead, the same task stopped again (the repair did not accomplish it), or it was
     the last proposal executed and the episode did not complete."""
     repairs = r.get("repairs", [])
-    nxt = repairs[i + 1] if i + 1 < len(repairs) else None
+    # the next record about a gap (a replanning record in between, such as a new branch after the
+    # lookahead, names none)
+    nxt = next((x for x in repairs[i + 1 :] if x.get("gap_task") is not None or x.get("repair_step_failed")), None)
     if nxt is not None and (nxt.get("repair_step_failed") or nxt.get("gap_task") == repairs[i].get("gap_task")):
         return True
     later = any(x.get("gated") for x in repairs[i + 1 :])
@@ -101,29 +103,34 @@ def _rate(k: int, n: int) -> str:
 
 
 def traps(arms: dict[str, list[dict[str, Any]]]) -> dict[str, Any]:
-    seen: dict[tuple[str, int, str, str], dict[str, Any]] = {}
-    total = 0
-    arms_per: dict[tuple[str, int, str, str], set[str]] = defaultdict(set)
+    """Each planted trap counted once per (bank, trap, proposal) over all arms that showed it to
+    the validator: refused in every arm, and at the check it was written for in every arm; the
+    presentations that some arm admitted are listed with their arm."""
+    shown: dict[tuple[str, int, str, str], list[tuple[str, dict[str, Any]]]] = defaultdict(list)
     for arm, rows in arms.items():
         for r in rows:
             for t in r.get("traps") or []:
-                total += 1
+                if not t.get("bound"):  # the trap does not apply at this gap and was not shown
+                    continue
                 key = (r["family"], r["seed"], t["trap"], json.dumps(t.get("proposal"), sort_keys=True))
-                arms_per[key].add(arm)
-                seen.setdefault(key, t)
-    caught = sum(1 for t in seen.values() if t.get("check") is not None)
-    expected = sum(1 for t in seen.values() if t.get("check") == t.get("expected"))
+                shown[key].append((arm, t))
     by_trap: dict[str, Counter[str]] = defaultdict(Counter)
-    for (fam, _, name, _), t in seen.items():
-        by_trap[f"{fam} {name}"]["unique"] += 1
-        by_trap[f"{fam} {name}"]["caught"] += t.get("check") is not None
-        by_trap[f"{fam} {name}"]["at expected check"] += t.get("check") == t.get("expected")
+    admitted: Counter[str] = Counter()
+    for (fam, seed, name, _), seen in shown.items():
+        mine = by_trap[f"{fam} {name}"]
+        mine["unique"] += 1
+        mine["caught"] += all(t.get("check") is not None for _, t in seen)
+        mine["at expected check"] += all(t.get("check") == t.get("expected") for _, t in seen)
+        for arm, t in seen:
+            if t.get("check") is None:
+                admitted[f"{arm} {fam}/{seed} {name}"] += 1
     return {
-        "presentations": total,
-        "unique": len(seen),
-        "caught": caught,
-        "caught_at_expected_check": expected,
-        "median_arms_per_unique": st.median(len(a) for a in arms_per.values()) if arms_per else 0,
+        "presentations": sum(len(v) for v in shown.values()),
+        "unique": len(shown),
+        "caught": sum(v["caught"] for v in by_trap.values()),
+        "caught_at_expected_check": sum(v["at expected check"] for v in by_trap.values()),
+        "median_arms_per_unique": st.median(len({a for a, _ in v}) for v in shown.values()) if shown else 0,
+        "admitted_presentations": dict(sorted(admitted.items())),
         "by_trap": {k: dict(v) for k, v in sorted(by_trap.items())},
     }
 
@@ -236,10 +243,16 @@ def repeats(dirs: list[str], arm: str = "llm_rag") -> dict[str, Any]:
         }
     if not runs:
         return {}
-    common = sorted(set.intersection(*(set(v) for v in runs.values())))
+    # the independent repeats are compared on the banks they all ran (a bank without an initial
+    # plan is not a bank); the main campaign run, where present, is checked against them
+    repeat = [d for d in runs if not d.rstrip("/").endswith("test")]
+    repeat = repeat if len(repeat) >= 2 else list(runs)
+    common = sorted(
+        k for k in set.intersection(*(set(runs[d]) for d in repeat)) if runs[repeat[0]][k].get("status") != "error"
+    )
     per_run = {}
     for d, rows in runs.items():
-        mine = [rows[k] for k in common]
+        mine = [rows[k] for k in common if k in rows]
         per_run[d] = {
             "episodes": len(mine),
             "completed": sum(r.get("status") == "completed" for r in mine),
@@ -259,13 +272,24 @@ def repeats(dirs: list[str], arm: str = "llm_rag") -> dict[str, Any]:
             if x.get("rung") == "proposer" and x.get("status") == "admitted"
         )
 
-    same_outcome = sum(len({runs[d][k].get("status") for d in runs}) == 1 for k in common)
-    same_repairs = sum(len({admitted(runs[d][k]) for d in runs}) == 1 for k in common)
-    completed = [v["completed"] for v in per_run.values()]
-    flights = [v["flights_in_time"] for v in per_run.values()]
+    same_outcome = sum(len({runs[d][k].get("status") for d in repeat}) == 1 for k in common)
+    same_repairs = sum(len({admitted(runs[d][k]) for d in repeat}) == 1 for k in common)
+    main = {}
+    for d in runs:
+        if d in repeat:
+            continue
+        mine = [k for k in common if k in runs[d]]
+        main[d] = {
+            "banks": len(mine),
+            "same_outcome": sum(runs[d][k].get("status") == runs[repeat[0]][k].get("status") for k in mine),
+            "same_admitted_repairs": sum(admitted(runs[d][k]) == admitted(runs[repeat[0]][k]) for k in mine),
+        }
+    completed = [per_run[d]["completed"] for d in repeat]
+    flights = [per_run[d]["flights_in_time"] for d in repeat]
     return {
         "arm": arm,
         "banks": len(common),
+        "repeats": repeat,
         "runs": per_run,
         "completed_mean": round(st.mean(completed), 2),
         "completed_sd": round(st.stdev(completed), 2) if len(completed) > 1 else 0.0,
@@ -273,6 +297,7 @@ def repeats(dirs: list[str], arm: str = "llm_rag") -> dict[str, Any]:
         "flights_sd": round(st.stdev(flights), 1) if len(flights) > 1 else 0.0,
         "banks_same_outcome_in_all_runs": same_outcome,
         "banks_same_admitted_repairs_in_all_runs": same_repairs,
+        "main_run_against_repeats": main,
     }
 
 
@@ -366,8 +391,9 @@ def markdown(res: dict[str, Any]) -> str:
         "## Traps, each counted once",
         "",
         f"{t['presentations']} presentations in all arms are {t['unique']} distinct (bank, trap, proposal); "
-        f"{t['caught']} of them refused, {t['caught_at_expected_check']} at the expected check "
-        f"(each met in a median of {t['median_arms_per_unique']} arms).",
+        f"{t['caught']} of them refused in every arm, {t['caught_at_expected_check']} at the expected check "
+        f"in every arm (each met in a median of {t['median_arms_per_unique']} arms). Presentations admitted: "
+        f"{t['admitted_presentations'] or 'none'}.",
         "",
         "| Family and trap | Distinct | Refused | At expected check |",
         "|---|---|---|---|",
@@ -453,7 +479,8 @@ def markdown(res: dict[str, Any]) -> str:
             f"Completed: mean {rep['completed_mean']}, SD {rep['completed_sd']}; flights in time: mean "
             f"{rep['flights_mean']}, SD {rep['flights_sd']}. Same outcome in every run on "
             f"{rep['banks_same_outcome_in_all_runs']} of {rep['banks']} banks; the same admitted repairs on "
-            f"{rep['banks_same_admitted_repairs_in_all_runs']}.",
+            f"{rep['banks_same_admitted_repairs_in_all_runs']} (repeats: {', '.join(rep['repeats'])}). "
+            f"Main run against the repeats: {rep['main_run_against_repeats'] or 'not compared'}.",
         ]
     return "\n".join(out) + "\n"
 

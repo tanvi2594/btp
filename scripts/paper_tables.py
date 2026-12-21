@@ -365,13 +365,14 @@ def llmall(test: Path) -> Rows | None:
             continue
         x = arms[a]
         ledger = {(r["family"], r["seed"]): r for r in _ledger(REVIEW / "test" / f"{a}.jsonl")}
-        asking = sum(1 for r in ledger.values() if r.get("llm_calls"))
+        valid = [r for r in ledger.values() if r.get("status") in ("completed", "stopped")]
+        asking = sum(1 for r in valid if r.get("llm_calls"))
         rows.append(
             [
                 labels.get(a, a),
                 share(x["completed"], True),
                 share(x["flights_in_time"]),
-                f"{asking}/{len(ledger)}",
+                f"{asking}/{len(valid)}",
                 str(x.get("llm_calls") or 0),
                 str(x["executed_but_invalid"]),
             ]
@@ -392,8 +393,11 @@ def llmtests(test: Path) -> Rows | None:
             "p (seeds, Holm)",
         ]
     ]
+    primary = {"llm_rag", "llm_plain", "llm_naive", "llm_plain_naive", "chathtn"}
     for key, c in res["llm_all_families"]["comparisons"].items():
         a, b = key.split(" vs ")
+        if not {a, b} & primary or {a, b} & {"qwen_rag", "qwen_naive", "qwen_plain", "uniform"}:
+            continue  # the second model ran on T5 and T6 only: its comparisons are in the T5/T6 table
         low, high = c.get("seed_ci_pp") or c["ci_pp"]
         pair = f"{names.get(a, a).replace('**', '')} / {names.get(b, b).replace('**', '')}"
         rows.append(
@@ -451,6 +455,7 @@ def natural(test: Path) -> Rows | None:
     res = _tables()
     if not res or not res.get("validator"):
         return None
+    fresh = read(REVIEW / "tables_fresh" / "review_tables.json") or {}
     names = {
         "rl_naive": "Learned policy",
         "rl_naive_fix": "Learned policy (revised check 10)",
@@ -465,21 +470,25 @@ def natural(test: Path) -> Rows | None:
             "Proposer (executed unvalidated)",
             "Proposals",
             "Refused and harmful",
-            "Refused but harmless",
+            "Refused but harmless (by check)",
             "Admitted but harmful",
             "Admitted and harmless",
             "Refused by check",
         ]
     ]
-    for a, d in res["validator"].items():
+    both = [(f"{names.get(a, a)}, test", d) for a, d in res["validator"].items()]
+    both += [(f"{names.get(a, a)}, fresh", d) for a, d in (fresh.get("validator") or {}).items()]
+    for name, d in both:
         c = d["confusion"]
         checks = ", ".join(f"{k.split()[1]}: {v}" for k, v in _by_check(d["rejections_by_check"]).items())
+        harmless = {k: v for k, v in d["rejections_by_check"].items() if k.endswith("(harmless)")}
+        which = ", ".join(f"{k.split()[1]}: {v}" for k, v in _by_check(harmless).items())
         rows.append(
             [
-                names.get(a, a),
+                name,
                 str(d["proposals"]),
                 str(c.get("rejected/harmful", 0)),
-                str(c.get("rejected/harmless", 0)),
+                f"{c.get('rejected/harmless', 0)}" + (f" ({which})" if which else ""),
                 str(c.get("admitted/harmful", 0)),
                 str(c.get("admitted/harmless", 0)),
                 checks or "-",
@@ -512,13 +521,14 @@ def failures(test: Path) -> Rows | None:
             "Cause",
         ]
     ]
+    names = {"v3": "complete system", "v3_fix": "revised check 10"}
     for arm, items in res["failures"].items():
         for f in items:
             rej = ", ".join(f"{k}: {v}" for k, v in f["rejected_by_check"].items()) or "-"
             rows.append(
                 [
                     f["bank"],
-                    arm,
+                    names.get(arm, arm),
                     f["flights_in_time"],
                     f"{f['stopped_at'] or 'before the start'}",
                     rej,
@@ -549,6 +559,7 @@ def lofollm(test: Path) -> Rows | None:
             "Held-out family",
             "Gaps",
             "Policy, family seen",
+            "Policy, held out (within 8)",
             "Policy, held out",
             "Search",
             "LLM, family not in memory",
@@ -561,7 +572,8 @@ def lofollm(test: Path) -> Rows | None:
                 fam if fam != "all" else "**All**",
                 str(d["gaps"]),
                 str(d["policy_seen"]),
-                f"{d['policy_held_out']} ({d['policy_held_out_first']})",
+                str(d["policy_held_out"]),
+                f"{d['policy_held_out_within_4']} ({d['policy_held_out_first']})",
                 str(d["search"]),
                 f"{d['llm_within_4']} ({d['llm_first']})",
                 str(d["held_out_then_llm"]),
@@ -579,7 +591,7 @@ def repeats(test: Path) -> Rows | None:
         ["Run", "Banks completed", "Flights out in time", "Requests", "Tokens", "Seconds per request", "Asked (UTC)"]
     ]
     for d, v in rep["runs"].items():
-        name = "main run" if d.endswith("test") else f"repeat {d.rsplit('_', 1)[-1]}"
+        name = "main campaign run" if d.endswith("test") else f"repeat {d.rsplit('_', 1)[-1]}"
         rows.append(
             [
                 name,
@@ -686,7 +698,7 @@ def costparts(test: Path) -> Rows | None:
             "All HTN planning",
             "CP-SAT",
             "Validation",
-            "of which check 10",
+            "of which check 8",
             "Recovery",
         ]
     ]
@@ -695,7 +707,7 @@ def costparts(test: Path) -> Rows | None:
             [
                 fam,
                 f"{d['episode_s']:.0f}",
-                *(f"{d[k]:.1f}" for k in ("plan_initial", "htn_plan", "schedule", "checks", "check_10", "recovery")),
+                *(f"{d[k]:.1f}" for k in ("plan_initial", "htn_plan", "schedule", "checks", "check_8", "recovery")),
             ]
         )
     return rows
@@ -734,10 +746,14 @@ def main() -> None:
     ap.add_argument("--test", type=Path, default=V33 / "test")
     ap.add_argument("--show", action="store_true")
     ap.add_argument("--report", action="store_true", help="fill the final report's tables (labels r_<name>)")
+    ap.add_argument("--only", nargs="*", default=None, help="fill only these tables (names without r_)")
+    ap.add_argument("--skip", nargs="*", default=[], help="leave these tables as they are")
     args = ap.parse_args()
     doc = REPORT if args.report else PAPER
     text = doc.read_text(encoding="utf-8")
     for name, make in TABLES.items():
+        if name in args.skip or (args.only is not None and name not in args.only):
+            continue
         label = f"r_{name}" if args.report else name
         rows = make(args.test)
         if rows is None:

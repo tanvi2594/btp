@@ -108,7 +108,9 @@ LLM_COMPARE = [
     ("llm_rag", "llm_plain"),
     ("llm_rag", "llm_naive"),
     ("llm_plain", "llm_plain_naive"),
+    ("llm_naive", "llm_plain_naive"),  # retrieval without validation (the 2x2 of the review)
     ("llm_rag", "chathtn"),
+    ("v3", "llm_rag"),  # the learned policy against the LLM on the last rung, all families
     ("uniform", "uniform_naive"),
 ]
 

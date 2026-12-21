@@ -1,62 +1,46 @@
-# I16 technical revision — student work only
+# I16 technical revision
 
-Base: `39ac987a239119067c27472433f0f3169fde5358` (final report v3.3).
-This is a code and report revision, not a fresh full experiment campaign or journal
-manuscript. Existing numerical results are historical. No change to Ashutosh's
-manuscript, journal selection, or submission duties.
+Base: `39ac987a239119067c27472433f0f3169fde5358` (final report v3.3). Branch: `technical-review`.
+Decisions: A70-A77 in `PLAN.md`. Commands: `docs/REPRODUCE.md` (technical revision). Results:
+Section 4.13 of the final report (`docs/final_report/report.md`). The journal manuscript
+(`docs/paper/`) is Ashutosh's and is not changed by this revision.
 
-## Feedback status
+The revision is the team's patch (exact cache, manifests, strict ledgers, seed-level statistics,
+the four-arm LLM factorial, "unknown" visibility), reviewed and applied, plus the code and runs
+below. Nothing was tuned on the test seeds 20-39; the one change to the method (A73, check 10)
+was evaluated on fresh seeds 40-59 and appears on 20-39 only as a disclosed post-hoc arm.
 
-| Item | What is implemented / checked | Remaining evidence |
-|---|---|---|
-| 1 | Expanded primary LLM arms to all T1–T10; coverage includes missing, invalid and error rows. | Run all 200 slots per arm, with credentials and memory. |
-| 2 | Full 2×2 retrieval × validation matrix; separate ChatHTN-style comparison. | Run and report paired factorial contrasts, not just T5/T6. |
-| 3 | Existing late departure and fallback-replan rungs retained. | Full rerun with verified inputs; report late vs in-time counts. |
-| 4 | Existing deadline-aware JIT scheduler retained. | Reproduce scheduler comparison. |
-| 5 | Existing PDDL/HDDL export retained. | Rerun actual external planners in their native environment; no timing-equivalence claim. |
-| 6 | Existing ChatHTN-style arm; same primary model/config as factorial. | Reproduce comparison; distinguish adaptation from published ChatHTN implementation. |
-| 7 | Nominal bank feasibility filter retained; analysis reports all and T0-completing subsets and coverage. | Confirm realized T0 feasibility and account for every excluded seed. |
-| 8 | Existing numeric retrieval; unknown RVR/LVP treated as unknown rather than fabricated. | New-cache rerun; compare retrieval performance on held-out seeds. |
-| 9 | Existing T7 crew-slack revision; focused test passes. | Reproduce timing and recovery metrics on all 20 seeds. |
-| 10 | Existing policy selection and GRPO scripts retained. | Supply/retrain original artifacts and reproduce selection. |
-| 11 | Existing joint repair and interaction logic retained. | Rerun interaction/no-joint ablation; targeted human review. |
-| 12 | Existing documented assumptions and sensitivity design retained. | Reproduce raw sensitivity analyses; validate assumptions. |
-| 13 | Existing reduced laboratory and warehouse/transfer scripts retained. | Reproduce reduced domains and clearly distinguish full RT-PCR model. |
-| 14 | Exact ordered cache, per-arm/episode isolation, input manifest, strict repeat and ledger validation. | Full trace reproduction with exact recorded model responses. |
-| 15 | Seed-cluster statistics, denominators, paired coverage, separate shadow refusals and missing metrics. | Run analysis on complete ledgers; only then update intervals and p-values. |
-| 16 | Existing packaging script includes new test ledgers and caches. Linux/macOS report builder fallback. | Archive raw results, check completeness, review redactions/license; DOI only if authorized. |
+## Review items
 
-## Code audit scope and human review
+| Item | What was done | Result | Open |
+|---|---|---|---|
+| A1 check 10 | `keep_under_way` (A73): check 10 keeps the unstarted steps of tasks already under way; arms `v3_fix`, `v3_rl_fix`, `rl_naive_fix`, `uniform_naive_fix`; regression test on T5/26 | Fresh seeds: 198/199 against 196/199 (both added banks were check-10 refusals; none lost); test seeds (post hoc): 195 against 194; no false acceptance in any arm; combined disruptions: +2 (C2) and -1 (C4/42) | the loss in C4 seed 42 |
+| A2 natural errors | `review_tables.py`: confusion matrix of the shadow verdicts on proposals executed unvalidated, by check; refusals at dispatch, lookahead catches; traps deduplicated per (bank, trap, proposal) and counted as refused only if every arm refused them (A77) | No harmful repair admitted (test and fresh). Of 11 refusals labelled harmless, 3 were false (check 10), 5 were repairs that missed a deadline (check 8) and 3 hid a defect on the record (check 7). No rule-breaking step executed. Traps: 325 of 331 distinct refused in every arm; the 6 others are T7's home standby under the greedy schedulers, whose check 8 cannot refuse a missed deadline | - |
+| A3 unseen families | `rl.py lofo_llm` (A76): held-out policy, search and the LLM (family removed from memory) on the same 49 gaps | LLM 46/49 within 4 (42 first), held-out policy 34 (22), search 38; T5 and T6: LLM 10/10, policy 0; LLM-only 15, policy-only 3, McNemar p = 0.0075; policy then LLM 49/49 | - |
+| A4 repeats | three fresh runs of `llm_rag` on T5/T6, each with an empty answer store | 36/37 completed in every run, 401 flights, SD 0; same outcome and same admitted repairs on 37/37; main run agrees on its 10 shared banks; served model qwen/qwen4-35b-a3b, 21 Dec 2026, 7.9-50.7 s per request | two slots of repeat 3 (refused by the provider) |
+| 1, 2 LLM on all families | the five arms of the main model on all 200 slots of T1-T10 | cut short by the provider's HTTP 429 (Section 4.13 gives the coverage at the time of the report); with retrieval 53/54 banks, the LLM asked at 11 of 54 (bounded search answers the other families first) | the rest of the 1,000 episodes |
+| B5 scaling | `scaling.py` (A75): rotations 5-25, stands 5-20, disruptions 1-4, resources x0.5-x2, seeds 40-42 | 73 of 77 banks run completed; 16 configurations had no flyable bank within 10 draws (all at x0.5 resources, 25 on 20 stands); time is CP-SAT (183 of 196 s at 20 rotations on 15 stands) | - |
+| B6 combined disruptions | `make_combinations.py` (A75): C1-C4 on one aircraft, fresh seeds | complete system 17-19 of 19-20 per family, 86-95% of flights; replanning and static 0; joint repair changed no trace | - |
+| B7 failures | `review_tables.py` failures table | every remaining loss is also lost by the exhaustive reference and full replanning (apron capacity, TSAT after deadline), except T5/26 (check 10, fixed by A73) | - |
+| B8 applicability | report text: 14 source / 47 design / 50 assumed of 111 parameters; 19 sensitivity settings | - | real data (v6) |
+| B9 cost | `nshtn/timing.py` (A72): every part of every episode timed, recorded and never read | CP-SAT dominates; validation is check 8 (check 10 reuses its plan); HTN planning large only in T6 and T7 | - |
+| 14 reproduction | the whole CPU campaign rerun at b1edc5e with an empty schedule store | every CPU trace compared identical (count in Section 4.13); 33 of 35 shared LLM traces identical with new answers | - |
+| 15 statistics | seed-level bootstrap and exact sign-flip (A71) in every report table | main comparisons Holm p = 1.9e-5 (the floor for 20 seeds, 10 comparisons); JIT vs CP-SAT in flights (Holm 0.094) and FCFS in banks (0.75) no longer significant | - |
+| A74 (found) | sensitivity: the tug fleet was scaled twice at resources-high | fixed and rerun: 314/320 instead of 315 (complete system), 69 instead of 71 (replanning) | - |
 
-The changed files retain the existing domain/planner separation rather than merging
-unrelated modules. The repository has entry points for different experiments and
-separate reusable planner, validator, simulator, retrieval and statistics modules;
-a safe minimal-file redesign needs broader integration coverage. The targeted review
-examined the campaign queue/resume/repeat, request cache, experiment accounting,
-seed-cluster inference, numeric retrieval and T7 regression. Comments and docstrings
-explain the revised logic and edge cases. It is not a certification that every line
-of the original Claude-generated repository has been independently checked by the
-students. Student review should inspect and sign off each module (state semantics,
-HTN, scheduler, execution/observation, checks 1–10, recovery rungs, learning and
-retrieval, export and experiments); rerun unit, property and integration checks
-after each substantive change. Avoid bundling files solely to reduce file count.
+Items 3-13 and 16 of the original list are as in v3.3 (the CPU arms reproduce exactly); the DOI and
+a public release are the students' decision.
 
-## Reproduce without mixing results
+## Student review (C items)
 
-Use the new output root in docs/REPRODUCE.md. The old cache is not reusable as
-exact evidence because its prompt hash was order-insensitive. The manifest rejects
-a mismatched implementation/config/trained input or a pre-existing legacy ledger.
-The intended 200 disruption slots are not a promise that all episodes complete;
-preserve invalid-start/error/missing data instead of manufacturing outcomes.
-Once all raw results are present, rerender tables, figures and the report together.
+The review's C items are the students' work: a line-by-line review of the code (state semantics,
+HTN planner, scheduler, execution and observation, checks 1-10, recovery rungs, learning and
+retrieval, export, experiments), consolidation where it helps, the archive of the raw results and
+a DOI if they decide to publish. Rerun the unit, property and integration tests after each
+substantive change.
 
-## Verification results in the pinned Python 3.11 environment
+## Verification
 
-- Original unit/property suite: 295 passed.
-- Revised unit/property suite: 305 passed.
-- Focused T7 integration test: 1 passed.
-- Ruff lint for source, tests, and scripts: all checks passed.
-- Static smoke run on development seed 0, T0 and T8: both completed;
-  fresh repeat (without cached schedules) reproduced 2/2 trace hashes.
-- No hosted model calls, full test-seed campaign, policy training, transfer runs
-  or external-planner experiments were performed during this review.
+- `uv run pytest`: the full suite passes without network access (count in Section 3.16 of the report).
+- `uv run ruff check src tests scripts` and `ruff format --check`: clean.
+- `scripts/make_release.py --check`: no credentials or private identifiers in tracked files.
