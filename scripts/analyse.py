@@ -23,9 +23,9 @@ from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).parent))
-from campaign import ARMS, FAMILIES, LAST_RUNG, PARTIAL, rows
+from campaign import ARMS, FAMILIES, LAST_RUNG, LLM_ARMS, PARTIAL, rows
 
-from nshtn.analysis.stats import cluster_interval, holm, mcnemar, wilcoxon, wilson
+from nshtn.analysis.stats import cluster_interval, holm, mcnemar, seed_counts, seed_paired_binary, wilcoxon, wilson
 
 Key = tuple[str, int]
 Row = dict[str, Any]
@@ -52,6 +52,7 @@ LABEL = {
     "llm_rag": "qwen4-35b-a3b with retrieval",
     "llm_plain": "qwen4-35b-a3b without retrieval",
     "llm_naive": "qwen4-35b-a3b with retrieval, no validation",
+    "llm_plain_naive": "qwen4-35b-a3b without retrieval or validation",
     "qwen_rag": "qwen3.8-27b with retrieval",
     "qwen_plain": "qwen3.8-27b without retrieval",
     "qwen_naive": "qwen3.8-27b with retrieval, no validation",
@@ -83,6 +84,7 @@ LLM_COMPARE = [
     ("llm_rag", "qwen_rag"),
     ("llm_rag", "llm_plain"),
     ("llm_rag", "llm_naive"),
+    ("llm_plain", "llm_plain_naive"),
     ("llm_rag", "chathtn"),
     ("uniform", "uniform_naive"),
 ]
@@ -93,7 +95,11 @@ def metric(r: Row, name: str) -> Any:
 
 
 def completed(r: Row) -> bool:
-    return bool(r["status"] == "completed" and metric(r, "departed") == metric(r, "departures"))
+    return bool(
+        r["status"] == "completed"
+        and metric(r, "departures") is not None
+        and metric(r, "departed") == metric(r, "departures")
+    )
 
 
 def in_time(r: Row) -> int:
@@ -117,15 +123,23 @@ def share(k: int, n: int) -> dict[str, Any]:
 
 
 def describe(arm: Arm, keys: Iterable[Key]) -> dict[str, Any]:
+    keys = list(keys)
     mine = [arm[k] for k in keys]
     done = [r for r in mine if completed(r)]
     per_bank = [(int(in_time(r)), int(metric(r, "departures") or 0)) for r in mine]
-    low, high = cluster_interval(per_bank)  # the flights of one bank are late together
+    # Resample seeds, not individual flights or repeated disrupted copies of the same bank.
+    groups = seed_counts([k[1] for k in keys], per_bank)
+    low, high = cluster_interval(groups)
+    complete_groups = seed_counts([k[1] for k in keys], [(int(completed(r)), 1) for r in mine])
+    c_low, c_high = cluster_interval(complete_groups)
+    completed_share = share(len(done), len(mine))
+    completed_share["seed_ci"] = [round(100 * c_low, 1), round(100 * c_high, 1)]
     in_time_share = share(sum(k for k, _ in per_bank), sum(n for _, n in per_bank))
     in_time_share["ci"] = [round(100 * low, 1), round(100 * high, 1)]
     gaps = [x for r in mine for x in r.get("repairs", []) if x.get("gap_task")]
     return {
-        "completed": share(len(done), len(mine)),
+        "completed": completed_share,
+        "seed_clusters": len(complete_groups),
         "flights_in_time": in_time_share,
         "statuses": dict(Counter(r["status"] for r in mine)),
         "offblock_delay_median_min": _med([metric(r, "offblock_delay_median_s") / 60 for r in done]),
@@ -141,6 +155,27 @@ def describe(arm: Arm, keys: Iterable[Key]) -> dict[str, Any]:
         "proposer_calls": sum(r.get("proposer_calls", 0) for r in mine),
         "executed_but_invalid": sum(unsafe(r) for r in mine),
         "episodes_with_invalid": sum(unsafe(r) > 0 for r in mine),
+        # Goal failures or conservative feasibility rejections are not actual rule
+        # violations. Report shadow-check classes and dispatch refusals separately.
+        "unchecked_shadow_checks": dict(
+            Counter(x["shadow"] for r in mine for x in r.get("repairs", []) if x.get("shadow") is not None)
+        ),
+        "chathtn_admitted_shadow_checks": dict(
+            Counter(
+                check
+                for r in mine
+                for x in r.get("repairs", [])
+                if x.get("status") == "admitted"
+                for check in x.get("shadow_fills", [])
+                if check is not None
+            )
+        ),
+        "repair_rule_dispatch_refusals": sum(
+            x.get("repair_step_failed") == "rule" and x.get("repair_step_stage") == "dispatch"
+            for r in mine
+            for x in r.get("repairs", [])
+        ),
+        "missing_departure_metrics": sum(metric(r, "departures") is None for r in mine),
         "schedule_cpu_s_median": _med([r["schedule_cpu_s"] for r in mine if "schedule_cpu_s" in r]),
     }
 
@@ -175,6 +210,9 @@ def compare(
         if a not in arms or b not in arms or not (keys := keys_of(a, b)):
             continue
         test = mcnemar([completed(arms[a][k]) for k in keys], [completed(arms[b][k]) for k in keys])
+        clustered = seed_paired_binary(
+            [k[1] for k in keys], [completed(arms[a][k]) for k in keys], [completed(arms[b][k]) for k in keys]
+        )
         both = [k for k in keys if completed(arms[a][k]) and completed(arms[b][k])]
         out[f"{a} vs {b}"] = {
             "n": len(keys),
@@ -182,7 +220,12 @@ def compare(
             "only_b": test.b_only,
             "difference_pp": round(100 * test.diff, 1),
             "ci_pp": [round(100 * x, 1) for x in test.diff_ci],
+            # The episode-level McNemar result is retained for historical comparison.
+            # The seed-level sensitivity analysis accounts for repeated bank seeds.
             "p": test.p,
+            "seed_clusters": clustered["clusters"],
+            "seed_ci_pp": [round(100 * x, 1) for x in clustered["ci"]],
+            "p_seed": clustered["p"],
             "flights_in_time": paired(arms[a], arms[b], keys, in_time),
             # less delay is better: sign turned so that "a_better" keeps its meaning
             "mean_delay_min": paired(arms[a], arms[b], both, lambda r: -metric(r, "offblock_delay_mean_s") / 60)
@@ -191,6 +234,7 @@ def compare(
         }
     for field, get in (
         ("p_holm", lambda v: v["p"]),
+        ("p_seed_holm", lambda v: v["p_seed"]),
         ("p_holm_flights", lambda v: v["flights_in_time"]["p"]),
         ("p_holm_delay", lambda v: v["mean_delay_min"]["p"] if v["mean_delay_min"] else 1.0),
     ):
@@ -245,23 +289,49 @@ def invalid(r: Row) -> bool:
     return r["status"] == "no_target" or "initial plan failed" in (r.get("reason") or "")
 
 
+def coverage(ledger: dict[str, Arm], seeds: range) -> dict[str, Any]:
+    """Report every requested slot, even for an absent arm or invalid instance.
+
+    An error, a missing episode and a no-target/no-initial-plan episode are different
+    outcomes. Never silently promote an intersection of completed runs to a full campaign.
+    """
+    out: dict[str, Any] = {}
+    for a, (_, _, families, _) in ARMS.items():
+        expected = {(f, s) for f in families for s in seeds}
+        found = ledger.get(a, {})
+        invalid_keys = sorted(k for k in expected & found.keys() if invalid(found[k]))
+        errors = sorted(k for k in expected & found.keys() if found[k]["status"] == "error" and not invalid(found[k]))
+        missing = sorted(expected - found.keys())
+        out[a] = {
+            "requested": len(expected),
+            "recorded": len(expected & found.keys()),
+            "no_instance": invalid_keys,
+            "errors": errors,
+            "missing": missing,
+            "all_slots_accounted_for": not missing and not errors,
+        }
+    return out
+
+
 def analyse(folder: Path, seeds: range) -> dict[str, Any]:
+    ledger = {a: rows(folder / f"{a}.jsonl") for a in ARMS}
     arms: dict[str, Arm] = {}
     for a in ARMS:
-        found = {k: r for k, r in rows(folder / f"{a}.jsonl").items() if k[1] in seeds and not invalid(r)}
+        found = {k: r for k, r in ledger[a].items() if k[1] in seeds and not invalid(r)}
         if found:
             arms[a] = found
     disrupted = [(f, s) for s in seeds for f in FAMILIES]
     cpu = [a for a in arms if a not in PARTIAL]
-    common = [k for k in disrupted if all(k in arms[a] for a in cpu)]
+    common = [k for k in disrupted if cpu and all(k in arms[a] for a in cpu)]
     undisturbed = [("T0", s) for s in seeds if ("T0", s) in arms.get("v3", {})]
     flyable = {s for _, s in undisturbed if completed(arms["v3"][("T0", s)])}
     fly = [k for k in common if k[1] in flyable]
     res: dict[str, Any] = {
+        "coverage": coverage(ledger, seeds),
         "episodes": {a: len(x) for a, x in arms.items()},
         "errors": {a: n for a, x in arms.items() if (n := sum(r["status"] == "error" for r in x.values()))},
         "paired_episodes": len(common),
-        "no_instance": sorted({k for a in ARMS for k, r in rows(folder / f"{a}.jsonl").items() if invalid(r)}),
+        "no_instance": sorted({k for a in ARMS for k, r in ledger[a].items() if k[1] in seeds and invalid(r)}),
         "flyable_seeds": share(len(flyable), len(undisturbed)),
         "all_seeds": {a: describe(arms[a], common) for a in cpu},
         "flyable": {a: describe(arms[a], fly) for a in cpu},
@@ -283,6 +353,18 @@ def analyse(folder: Path, seeds: range) -> dict[str, Any]:
         "arms": {a: describe(arms[a], banks) for a in ("v3", *SCHEDULERS) if a in arms},
         "comparisons": compare(arms, [("v3", a) for a in SCHEDULERS], lambda a, b: banks),
     }
+    # Full-family LLM evidence, independently of the focused T5/T6 table below.
+    # A missing arm has zero recorded slots, rather than vanishing from the coverage table.
+    full_llm = [a for a in LLM_ARMS if a in arms]
+    if full_llm:
+        own_all = {a: [k for k in disrupted if k in arms[a]] for a in full_llm}
+        res["llm_all_families"] = {
+            "arms": {a: describe(arms[a], own_all[a]) | usage(arms[a], own_all[a]) for a in full_llm},
+            "flyable": {a: describe(arms[a], [k for k in own_all[a] if k[1] in flyable]) for a in full_llm},
+            "comparisons": compare(
+                arms, LLM_COMPARE, lambda a, b: [k for k in disrupted if k in arms[a] and k in arms[b]]
+            ),
+        }
     llm = [a for a in PARTIAL if a in arms]
     if llm:  # every arm on the episodes it has run: the arms differ in how far the daily allowance took them
         last = [k for k in disrupted if k[0] in LAST_RUNG]  # elsewhere the proposer is never asked
@@ -318,6 +400,13 @@ def usage(arm: Arm, keys: list[Key]) -> dict[str, Any]:
     refused = Counter(c for r in mine for x in r.get("repairs", []) for c in x.get("proposer_rejections", []))
     return {
         "llm_calls": sum(r.get("llm_calls", 0) for r in mine),
+        # Legacy ledgers lack these counters. Null is unknown, not zero fresh calls.
+        "stored_answer_hits": sum(r["llm_cache_hits"] for r in mine)
+        if all("llm_cache_hits" in r for r in mine)
+        else None,
+        "new_answer_requests": sum(r["llm_cache_misses"] for r in mine)
+        if all("llm_cache_misses" in r for r in mine)
+        else None,
         "tokens": [sum(r.get("llm_tokens", [0, 0])[i] for r in mine) for i in (0, 1)],
         "format_errors": sum(r.get("llm_format_errors", 0) for r in mine),
         "proposals_refused_by_check": {str(k): v for k, v in sorted(refused.items(), key=str)},
@@ -369,7 +458,9 @@ def test_table(tests: dict[str, Any]) -> list[str]:
         "Only first",
         "Only second",
         "Difference (pp)",
-        "p (Holm)",
+        "p episode (Holm)",
+        "Seed CI (pp)",
+        "p seed (Holm)",
         "Flights in time",
         "p (Holm)",
         "Delay (min)",
@@ -387,6 +478,8 @@ def test_table(tests: dict[str, Any]) -> list[str]:
                 t["only_b"],
                 f"{t['difference_pp']:+} ({t['ci_pp'][0]} to {t['ci_pp'][1]})",
                 _p(t["p_holm"]),
+                f"{t['seed_ci_pp'][0]} to {t['seed_ci_pp'][1]}",
+                _p(t["p_seed_holm"]),
                 f"{t['flights_in_time']['mean_difference']:+}",
                 _p(t["p_holm_flights"]),
                 f"{-delay['mean_difference']:+}" if delay else "-",
@@ -402,6 +495,17 @@ def text(r: dict[str, Any]) -> str:
         "",
         f"Paired disrupted episodes: {r['paired_episodes']} (no valid instance: {r['no_instance'] or 'none'}). "
         f"Errors: {r['errors'] or 'none'}.",
+    ]
+    out += [
+        "## Coverage of requested episodes",
+        "",
+        *table(
+            ["Arm", "Requested", "Recorded", "No instance", "Error", "Missing"],
+            [
+                [a, x["requested"], x["recorded"], len(x["no_instance"]), len(x["errors"]), len(x["missing"])]
+                for a, x in r["coverage"].items()
+            ],
+        ),
     ]
     out += [f"Undisturbed banks (T0) completed by the system: {_share(r['flyable_seeds'])}.", ""]
     out += ["## All seeds", "", *arm_table(r["all_seeds"]), "## Flyable seeds", "", *arm_table(r["flyable"])]
@@ -437,9 +541,46 @@ def text(r: dict[str, Any]) -> str:
             *arm_table(s["arms"]),
             *test_table(s["comparisons"]),
         ]
+    if "llm_all_families" in r:
+        m = r["llm_all_families"]
+        out += [
+            "## Language model - all available families (see coverage above)",
+            "",
+            *arm_table(m["arms"]),
+            "## Language model - T0-completing seeds",
+            "",
+            *arm_table(m["flyable"]),
+            *test_table(m["comparisons"]),
+        ]
+        out += table(
+            ["Arm", "Logical requests", "Stored answer hits", "Fresh requests"],
+            [
+                [LABEL[a], d["llm_calls"], d["stored_answer_hits"], d["new_answer_requests"]]
+                for a, d in m["arms"].items()
+            ],
+        )
+        out += table(
+            [
+                "Arm",
+                "Unchecked shadow checks",
+                "ChatHTN admitted shadow checks",
+                "Rule dispatch refusals",
+                "Missing flight metrics",
+            ],
+            [
+                [
+                    LABEL[a],
+                    d["unchecked_shadow_checks"],
+                    d["chathtn_admitted_shadow_checks"],
+                    d["repair_rule_dispatch_refusals"],
+                    d["missing_departure_metrics"],
+                ]
+                for a, d in m["arms"].items()
+            ],
+        )
     if "llm" in r:
         m = r["llm"]
-        out += ["## Language model (each arm on the episodes it has run)", ""]
+        out += ["## Language model (focused T5/T6 subset only)", ""]
         out += [*arm_table(m["arms"]), *test_table(m["comparisons"])]
         out += table(
             ["Arm", "Seeds", "Same episodes: symbolic ladder", "learned policy", "By family"],
@@ -447,7 +588,10 @@ def text(r: dict[str, Any]) -> str:
                 [
                     LABEL[a],
                     f"{min(d['seeds'])}-{max(d['seeds'])}",
-                    *(_share(d["same_episodes"][c]["completed"]) for c in ("v3_none", "v3_rl")),
+                    *(
+                        _share(d["same_episodes"][c]["completed"]) if c in d["same_episodes"] else "-"
+                        for c in ("v3_none", "v3_rl")
+                    ),
                     ", ".join(f"{f} {x['k']}/{x['n']}" for f, x in d["families"].items()),
                 ]
                 for a, d in m["arms"].items()

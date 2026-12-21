@@ -1634,9 +1634,14 @@ def numeric_text(state: State, args: tuple[str, ...]) -> list[str]:
     """What the numbers say about a gap on these arguments: low visibility, an alert, a crew
     past its duty limit, the time left to the off-block deadline (PLAN.md A49)."""
     out: list[str] = []
-    if state.fluent("lvp", default=False):
+    # RVR is an observation: a missing reading is said to be unknown, never written as 0 m.
+    # Nothing is said about visibility outside LVP, as before: the case memory was built from
+    # training gaps described this way, and a line on every gap would change what is retrieved.
+    rvr = state.fluent("rvr_m")
+    observed_rvr = f"RVR {rvr} m" if isinstance(rvr, int | float) and not isinstance(rvr, bool) else "RVR unknown"
+    if state.fluent("lvp", default=False) is True:
         out.append(
-            f"low visibility procedures (LVP) in force, RVR {state.fluent('rvr_m', default=0)} m: "
+            f"low visibility procedures (LVP) in force, {observed_rvr}: "
             "CAT IIIB departures only, autoland and a CAT IIIB crew required"
         )
     level = int(state.fluent("alert_level", default=0) or 0)

@@ -1,4 +1,4 @@
-"""Build the final report PDF (system Python: pypdf, PyYAML; Microsoft Edge prints the HTML).
+"""Build the final report PDF (system Python: pypdf, PyYAML; Microsoft Edge or WeasyPrint prints the HTML).
 
   python scripts/build_final_report.py
 
@@ -491,10 +491,19 @@ def print_pdf(html_path: Path, pdf_path: Path) -> None:
     # A profile of its own, so that an Edge window the user has open does not take over the job.
     # Edge's launcher can return before the page is printed, so wait for the file to be complete.
     pdf_path.unlink(missing_ok=True)
+    try:
+        browser = edge()
+    except FileNotFoundError:
+        # Linux and macOS builds do not require a Windows installation.
+        # Install WeasyPrint in the report-building environment, not the planner.
+        from weasyprint import HTML
+
+        HTML(filename=str(html_path)).write_pdf(str(pdf_path))
+        return
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as profile:
         subprocess.run(
             [
-                str(edge()),
+                str(browser),
                 "--headless=new",
                 "--disable-gpu",
                 "--no-pdf-header-footer",

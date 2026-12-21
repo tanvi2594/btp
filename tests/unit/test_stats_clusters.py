@@ -25,3 +25,23 @@ def test_it_repeats_exactly_and_ignores_empty_clusters() -> None:
 
 def test_equal_shares_in_every_cluster_leave_no_spread() -> None:
     assert cluster_interval([(1, 2), (2, 4), (3, 6)]) == (0.5, 0.5)
+
+
+def test_seed_level_permutation_accounts_for_reused_bank() -> None:
+    from nshtn.analysis.stats import mcnemar, seed_paired_binary
+
+    # All ten families of each seed move together. There are two independent
+    # clusters, not 20 independent discordant outcomes.
+    a, b = [True] * 20, [False] * 20
+    result = seed_paired_binary([20] * 10 + [21] * 10, a, b)
+    assert result["clusters"] == 2 and result["diff"] == 1
+    assert result["p"] == pytest.approx(0.5)
+    assert mcnemar(a, b).p < 0.00001
+
+
+def test_seed_cluster_difference_preserves_negative_and_unequal_counts() -> None:
+    from nshtn.analysis.stats import seed_paired_binary
+
+    result = seed_paired_binary([20, 20, 21], [False, False, True], [True, True, False])
+    assert result["diff"] == pytest.approx(-1 / 3)
+    assert result["p"] == 1.0

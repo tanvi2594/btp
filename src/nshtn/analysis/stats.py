@@ -12,6 +12,8 @@
 from __future__ import annotations
 
 import math
+import statistics
+from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
@@ -42,6 +44,49 @@ def cluster_interval(counts: Sequence[tuple[int, int]], resamples: int = 10_000,
     k, n = data[draws, 0].sum(axis=1), data[draws, 1].sum(axis=1)
     low, high = np.percentile(k / n, [2.5, 97.5])
     return float(low), float(high)
+
+
+def seed_counts(seeds: Sequence[int], counts: Sequence[tuple[int, int]]) -> list[tuple[int, int]]:
+    """Combine all disruption families that reuse the same underlying bank seed.
+
+    A seed is the experimental cluster: neither its different disruption families
+    nor its individual flights are treated as independent resampling units.
+    """
+    totals: dict[int, list[int]] = defaultdict(lambda: [0, 0])
+    for seed, (k, n) in zip(seeds, counts, strict=True):
+        totals[seed][0] += k
+        totals[seed][1] += n
+    return [(totals[seed][0], totals[seed][1]) for seed in sorted(totals)]
+
+
+def seed_paired_binary(seeds: Sequence[int], a: Sequence[bool], b: Sequence[bool]) -> dict[str, object]:
+    """Paired completion difference with seed-cluster bootstrap CI and exact sign-flip p.
+
+    Under the exchangeable-arm null, flip the entire set of paired differences
+    in a seed together. Dynamic programming counts all sign assignments; it does
+    not assume the ten family outcomes of a seed are independent.
+    """
+    grouped = seed_counts(seeds, [(int(x) - int(y), 1) for x, y in zip(a, b, strict=True)])
+    if not grouped:
+        return {"clusters": 0, "diff": None, "ci": None, "p": None}
+    sums = [d for d, _ in grouped]
+    n = sum(count for _, count in grouped)
+    observed = abs(sum(sums))
+    # Count sign flips of integer aggregate differences exactly, without 2^N enumeration.
+    distribution = {0: 1}
+    for d in sums:
+        nxt: dict[int, int] = defaultdict(int)
+        for total, weight in distribution.items():
+            nxt[total + d] += weight
+            nxt[total - d] += weight
+        distribution = nxt
+    p = sum(weight for total, weight in distribution.items() if abs(total) >= observed) / 2 ** len(sums)
+    return {
+        "clusters": len(grouped),
+        "diff": sum(sums) / n,
+        "ci": cluster_interval(grouped),
+        "p": p,
+    }
 
 
 def _binom_two_sided(k: int, n: int) -> float:
@@ -127,7 +172,7 @@ def wilcoxon(diffs: Sequence[float], exact_limit: int = 30) -> SignedRank:
     nonzero = [d for d in diffs if d != 0]
     zeros = len(diffs) - len(nonzero)
     n = len(nonzero)
-    median = sorted(diffs)[len(diffs) // 2] if diffs else 0.0
+    median = statistics.median(diffs) if diffs else 0.0
     if n == 0:
         return SignedRank(0, zeros, 0.0, 0.0, 1.0, True, 0.0, median)
     ranks = _ranks([abs(d) for d in nonzero])

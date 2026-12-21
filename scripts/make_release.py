@@ -23,6 +23,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 DIST = ROOT / "dist"
 RESULTS = (
+    # New campaigns keep their manifests, ledgers and exact-answer cache together.
+    "runs/v33_review/test/**/*.json*",
+    "runs/v33_review/test/analysis.md",
     "runs/v33/test/*.json*",
     "runs/v33/test/analysis.md",
     "runs/v33/test/repeat/*.jsonl",

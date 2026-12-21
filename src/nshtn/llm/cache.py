@@ -1,11 +1,11 @@
 """An answer cache in front of a chat client.
 
-Every answer is stored under a hash of the model, its settings and the content of the
-messages (their words, whatever their order: the same facts listed differently are the same
-question). A campaign can then stop when the daily quota is spent and go on the next day without asking
-anything twice, arms that ask the same question share the answer, and a finished episode
-replays exactly, without the network. When one episode asks the same question again, the
-repeat is a new sample with its own entry (``sample`` counts repeats within the episode).
+Each answer is keyed by the exact ordered messages, provider, endpoint and model
+settings. Word order is part of meaning (e.g. "release A before B" versus "release B
+before A"). The versioned key deliberately does not reuse legacy bag-of-words
+entries. The caller isolates campaign episodes by directory; repeats within one
+episode use numbered samples. Replay is deterministic only for recorded answers,
+not for fresh queries to an external service.
 """
 
 from __future__ import annotations
@@ -15,9 +15,12 @@ import json
 import os
 from collections import Counter
 from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 
 from nshtn.llm.client import ChatClient, Completion, LLMFormatError, LLMSettings
+
+CACHE_SCHEMA = 2
 
 
 class CacheMissError(RuntimeError):
@@ -25,12 +28,18 @@ class CacheMissError(RuntimeError):
 
 
 class CachedClient:
-    """``make`` builds the real client on the first miss only, so a replay needs no key."""
+    """``make`` builds the real client on the first miss only, so a replay needs no key.
+
+    ``requests`` counts the questions the proposer asked; ``hits`` those answered from the
+    store; ``misses`` those sent to the service. ``http_attempts`` counts the HTTP requests
+    behind the misses, retries included, which is what a provider may bill. Each new answer is
+    stored with the model the service says answered and the time it was asked."""
 
     def __init__(self, settings: LLMSettings, directory: Path, make: Callable[[], ChatClient] | None) -> None:
         self.settings = settings
         self.directory = directory
         self.make = make
+        self.requests = 0
         self.hits = 0
         self.misses = 0
         self._client: ChatClient | None = None
@@ -39,20 +48,28 @@ class CachedClient:
     def key(self, messages: list[dict[str, str]]) -> str:
         s = self.settings
         asked = {
+            "schema": CACHE_SCHEMA,
+            "provider": s.provider,
+            "base_url": s.base_url.rstrip("/"),
             "model": s.model,
             "temperature": s.temperature,
             "max_tokens": s.max_tokens,
             "json_mode": s.json_mode,
             "extra": s.extra,
-            "messages": [[m["role"], sorted(m["content"].replace(",", " ").split())] for m in messages],
+            "messages": messages,
         }
         return hashlib.sha256(json.dumps(asked, sort_keys=True).encode("utf-8")).hexdigest()
 
+    @property
+    def http_attempts(self) -> int:
+        return int(getattr(self._client, "attempts", self.misses)) if self._client is not None else 0
+
     def complete(self, messages: list[dict[str, str]]) -> Completion:
+        self.requests += 1
         key = self.key(messages)
         sample = self._asked[key]
         self._asked[key] += 1
-        path = self.directory / self.settings.model.replace("/", "_") / f"{key}-{sample}.json"
+        path = self.directory / f"v{CACHE_SCHEMA}" / self.settings.model.replace("/", "_") / f"{key}-{sample}.json"
         if path.exists():
             self.hits += 1
             stored = json.loads(path.read_text(encoding="utf-8"))
@@ -64,10 +81,16 @@ class CachedClient:
         if self._client is None:
             self._client = self.make()
         self.misses += 1
+        asked = {
+            "schema": CACHE_SCHEMA,
+            "provider": self.settings.provider,
+            "model": self.settings.model,
+            "asked_at": datetime.now(UTC).isoformat(timespec="seconds"),
+        }
         try:
             done = self._client.complete(messages)
         except LLMFormatError as exc:  # an answer too: the model failed to write JSON
-            self._store(path, {"format_error": str(exc)})
+            self._store(path, {"format_error": str(exc)} | asked)
             raise
         self._store(
             path,
@@ -76,7 +99,9 @@ class CachedClient:
                 "prompt_tokens": done.prompt_tokens,
                 "completion_tokens": done.completion_tokens,
                 "latency_s": round(done.latency_s, 3),
-            },
+                "served_model": done.served_model,
+            }
+            | asked,
         )
         return done
 

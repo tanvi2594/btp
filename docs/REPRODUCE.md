@@ -71,3 +71,39 @@ checksums, and stops if any file holds an API key or an e-mail address. To give 
    Zenodo reads `CITATION.cff` and gives the DOI.
 4. Upload `dist/nshtn-artifact.zip` (it adds the raw results) to the same Zenodo record.
 5. Put the DOI into `docs/paper/meta.yaml` (data and code availability) and rebuild the paper.
+
+## Technical revision: separate output and full LLM matrix
+
+The v3.3 results in the report are historical. For the revised code, do not resume
+legacy ledgers or treat the word-sorted legacy cache as an exact-request cache.
+Obtain the original training artefacts under `runs/v33/{rl,memory}` or explicitly
+retrain on seeds 5–19. Do not tune on seeds 20–39. Use a new campaign root:
+
+```bash
+uv sync --frozen
+uv run --frozen pytest tests/unit tests/property
+uv run --frozen python scripts/campaign.py run --out runs/v33_review/test
+# NVIDIA_API_KEY must already be set for fresh requests.
+uv run --frozen python scripts/campaign.py llm --out runs/v33_review/test \
+  --arms llm_rag llm_plain llm_naive llm_plain_naive chathtn
+uv run --frozen python scripts/analyse.py --dir runs/v33_review/test
+uv run --frozen python scripts/campaign.py repeat --out runs/v33_review/test \
+  --arms v3 replan --seeds 2
+# Repeat saved LLM replies offline (a missing exact request fails explicitly).
+uv run --frozen python scripts/campaign.py repeat --out runs/v33_review/test \
+  --arms llm_rag llm_plain llm_naive llm_plain_naive chathtn --seeds 2
+```
+
+The primary matrix requests 200 slots per arm across T1–T10, not just T5/T6.
+Use `--arms qwen_rag qwen_plain qwen_naive qwen_plain_naive` separately for
+the second hosted model, with its own API key; do not pool model effects.
+Each arm's manifest fingerprints source, configurations, dependencies and trained
+inputs, while versioned exact request caches are isolated by arm and episode.
+Use `--stored` on the llm command only to replay available exact responses; it
+cannot answer a cache miss. The analysis records missing, invalid and error rows,
+and reports paired seed-cluster intervals and tests alongside historical methods.
+Do not interpret partial or failed runs as complete journal evidence.
+
+The report builder also supports Linux/macOS with a separate Python environment
+containing `pypdf`, `PyYAML` and `weasyprint` (and its system libraries).
+Run `python scripts/build_final_report.py` in that environment.

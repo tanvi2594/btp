@@ -26,7 +26,7 @@ from nshtn.domains.apron.domain import build_domain
 from nshtn.domains.apron.families import bind_trap
 from nshtn.domains.apron.simulation import ApronAdapter, run_episode
 from nshtn.families import FamilySpec, load_family
-from nshtn.llm.cache import CachedClient
+from nshtn.llm.cache import CACHE_SCHEMA, CachedClient
 from nshtn.llm.client import OpenAICompatibleClient, load_llm_settings
 from nshtn.llm.rag import RagSettings
 from nshtn.paths import config_dir, domain_config_dir
@@ -122,9 +122,14 @@ def run_one(
             )
         log_path = Path(opts.get("log_dir") or llm.log_dir) / f"{family_id}-{seed}.jsonl"
         client: CachedClient | None = None
-        if llm.cache_dir:  # opts replay: answer from the cache only, never the network
+        cache_dir = opts.get("cache_dir") or llm.cache_dir
+        if cache_dir:
+            # Each campaign arm/episode receives an independent cache namespace.
+            # A replay uses the exact original namespace and cannot contact the service.
             make = None if opts.get("replay") else (lambda: OpenAICompatibleClient(llm, log_path))
-            client = CachedClient(llm, Path(llm.cache_dir), make)
+            client = CachedClient(llm, Path(cache_dir), make)
+        elif opts.get("replay"):
+            raise ValueError("replay requires a configured answer cache")
         kind = ChatHTNFiller if opts.get("mode") == "chathtn" else LLMProposer
         proposer = kind(llm, client=client, log_path=log_path)
     elif proposer_name == "rl":
@@ -226,6 +231,13 @@ def run_one(
         "proposer_calls": res.proposer_calls,
         "llm_model": getattr(getattr(proposer, "settings", None), "model", None),
         "llm_calls": res.llm_calls,
+        # Logical requests include replayed answers; do not call them all fresh API calls.
+        "llm_cache_schema": CACHE_SCHEMA if isinstance(getattr(proposer, "client", None), CachedClient) else None,
+        "llm_cache_hits": getattr(getattr(proposer, "client", None), "hits", 0),
+        "llm_cache_misses": getattr(getattr(proposer, "client", None), "misses", 0),
+        "llm_cache_requests": getattr(getattr(proposer, "client", None), "requests", 0),
+        # HTTP requests behind the misses, retries included (what a provider may bill)
+        "llm_http_attempts": getattr(getattr(proposer, "client", None), "http_attempts", 0),
         "rl_calls": getattr(proposer, "calls", 0) if proposer_name == "rl" else 0,
         "learned": bool(opts.get("learned")),
         "scheduler": cfg.sim.schedule.method,

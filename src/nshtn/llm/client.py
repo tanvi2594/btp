@@ -86,6 +86,7 @@ class Completion:
     prompt_tokens: int
     completion_tokens: int
     latency_s: float
+    served_model: str = ""  # the model the service says answered (its version, where it gives one)
 
 
 class ChatClient(Protocol):
@@ -111,6 +112,7 @@ class OpenAICompatibleClient:
         self.settings = settings
         self.key = api_key(settings.api_key_env)
         self.log_path = log_path
+        self.attempts = 0  # HTTP requests sent, retries included
 
     def complete(self, messages: list[dict[str, str]]) -> Completion:
         s = self.settings
@@ -138,6 +140,7 @@ class OpenAICompatibleClient:
                 },
             )
             t0 = time.perf_counter()
+            self.attempts += 1
             try:
                 with urllib.request.urlopen(request, timeout=s.timeout_s) as response:
                     payload = json.loads(response.read().decode("utf-8"))
@@ -172,7 +175,11 @@ class OpenAICompatibleClient:
             usage = payload.get("usage", {})
             text = payload["choices"][0]["message"]["content"] or ""
             completion = Completion(
-                text, int(usage.get("prompt_tokens", 0)), int(usage.get("completion_tokens", 0)), latency
+                text,
+                int(usage.get("prompt_tokens", 0)),
+                int(usage.get("completion_tokens", 0)),
+                latency,
+                str(payload.get("model") or ""),
             )
             self._log(messages, completion, attempt)
             return completion

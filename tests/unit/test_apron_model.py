@@ -115,3 +115,15 @@ def test_generator_is_deterministic_and_seed_sensitive() -> None:
     assert a == b
     assert a != c
     assert all(v.tsat is None or v.tsat >= (v.tobt or 0) for v in a.visits)
+
+
+def test_numeric_retrieval_never_invents_visibility_measurements() -> None:
+    from nshtn.core.state import State
+    from nshtn.domains.apron.domain import numeric_text
+
+    assert "RVR unknown" in numeric_text(State(fluents={("lvp",): True}), ())[0]
+    assert "RVR 0" not in numeric_text(State(fluents={("lvp",): True}), ())[0]
+    assert "RVR 300 m" in numeric_text(State(fluents={("lvp",): True, ("rvr_m",): 300}), ())[0]
+    # outside LVP the text is as before, so the case memory still matches what is asked
+    assert numeric_text(State(fluents={("lvp",): False, ("rvr_m",): 2000}), ()) == []
+    assert numeric_text(State(fluents={("rvr_m",): 500}), ()) == []
