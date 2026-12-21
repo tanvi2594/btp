@@ -68,6 +68,12 @@ ARMS: dict[str, tuple[str, dict[str, Any], list[str], str]] = {
         ["T5", "T6"],
         "ablation: an untrained policy's first proposal, unvalidated",
     ),
+    "uniform_naive_fix": (
+        "rl",
+        {"weights": "uniform", "naive": True, "keep_under_way": True},
+        ["T5", "T6"],
+        "uniform_naive, its shadow verdicts from the revised check 10 (new false acceptances)",
+    ),
     "search": ("search_budget", {"search_budget": {"node_budget": 20_000}}, FAMILIES, "search over the whole library"),
     "oracle": ("reference", {}, FAMILIES, "upper bound: the exhaustive reference proposer on the last rung"),
     # technical revision (PLAN.md A73): check 10 keeps work already under way; evaluated on
@@ -132,19 +138,26 @@ LLM_ARMS = [
 # comparison. Alternate-model arms remain available for a separate sensitivity run.
 PRIMARY_LLM_ARMS = ["llm_rag", "llm_plain", "llm_naive", "llm_plain_naive", "chathtn"]
 CPU_ARMS = [a for a in ARMS if a not in LLM_ARMS]
-PARTIAL = [*LLM_ARMS, "uniform", "uniform_naive"]  # arms that do not run every family on every seed
+PARTIAL = [
+    *LLM_ARMS,
+    "uniform",
+    "uniform_naive",
+    "uniform_naive_fix",
+]  # arms that do not run every family on every seed
+# fresh seeds 40-59 (A73): the unchanged and the revised check 10, the baselines, and the arms
+# without validation whose shadow verdicts count false refusals and false acceptances
 FRESH_ARMS = [
     "static",
     "replan",
     "v3",
     "v3_fix",
-    "v3_rl",
-    "v3_rl_fix",
     "rl_naive",
     "rl_naive_fix",
     "uniform",
     "uniform_naive",
+    "uniform_naive_fix",
 ]
+REVISION_ARMS = ["v3_fix", "v3_rl_fix", "rl_naive_fix", "uniform_naive_fix"]  # also on the test seeds, disclosed
 LAST_RUNG = ("T5", "T6")  # the families whose gaps reach the last rung: only these say anything about PARTIAL
 
 
@@ -278,13 +291,7 @@ def campaign(
     for a in arms:
         ensure_manifest(out, a, run_manifest(a))
     done = {a: rows(out / f"{a}.jsonl") for a in arms}
-    queue = [
-        (a, f, s)
-        for s in seeds
-        for a in arms
-        for f in families_of(a, only)
-        if (f, s) not in done[a]
-    ]
+    queue = [(a, f, s) for s in seeds for a in arms for f in families_of(a, only) if (f, s) not in done[a]]
     print(f"{len(queue)} episodes to run over {len(arms)} arm(s) with {workers} workers", flush=True)
     queue.reverse()
     spent = False

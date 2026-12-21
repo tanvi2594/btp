@@ -206,8 +206,10 @@ def main() -> None:
         p = sub.add_parser(name)
         p.add_argument("--workers", type=int, default=10)
         p.add_argument("--seeds", type=int, default=3)
+        p.add_argument("--out", type=Path, default=OUT, help="directory of episodes.jsonl (resumable)")
         p.set_defaults(fn=fn)
     args = ap.parse_args()
+    globals()["OUT"] = args.out  # every command reads and writes there
     args.fn(args)
 
 

@@ -55,6 +55,7 @@ LABEL = {
     "v3_fix": "Complete system, revised check 10",
     "v3_rl_fix": "without learned methods, revised check 10",
     "rl_naive_fix": "RL-1, no validation (revised shadow)",
+    "uniform_naive_fix": "untrained policy, no validation (revised shadow)",
     "s_short": "CP-SAT, an eighth of the limit",
     "s_fcfs": "First come, first served",
     "s_planner": "Planner's units, at once",
@@ -92,7 +93,7 @@ REVISION_COMPARE = [
     ("v3_rl_fix", "v3_rl"),
     ("v3_rl_fix", "rl_naive_fix"),
 ]
-REVISION = {"v3_fix", "v3_rl_fix", "rl_naive_fix"}
+REVISION = {"v3_fix", "v3_rl_fix", "rl_naive_fix", "uniform_naive_fix"}
 SCHEDULERS = ["s_short", "s_fcfs", "s_planner", "s_jit"]
 # what the model adds to the symbolic ladder, how it compares with the learned policy on the same rung,
 # what retrieval and validation add, and whether the choice of model matters
