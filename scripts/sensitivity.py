@@ -76,8 +76,16 @@ def scaled(sweep: str, factor: float) -> ApronConfig:
         node = _walk(load_yaml(domain_config_dir("apron") / "v0" / f"{name}.yaml"), sweep, factor)
         raw[name], _ = resolve_placeholders(node, name)
     if sweep == "resources":  # the fleet sizes as a whole are the choice: scale every fleet
+        # once: a fleet whose sizes carry the sweep label was scaled by _walk already (until the
+        # technical revision the tugs were scaled twice; PLAN.md A74)
+        labelled = {
+            f["id"]
+            for f in load_yaml(domain_config_dir("apron") / "v0" / "fleets.yaml")["fleets"]
+            if isinstance(f.get("owners"), dict) and "value" in f["owners"]
+        }
         for fleet in raw["fleets"]["fleets"]:
-            fleet["owners"] = _scale(fleet["owners"], factor)
+            if fleet["id"] not in labelled:
+                fleet["owners"] = _scale(fleet["owners"], factor)
     if sweep == "runway":  # the normal rate is sourced, the low-visibility one is not: scale both
         acdm = raw["environment"]["acdm"]
         acdm["runway_departures_per_hour"] = round(acdm["runway_departures_per_hour"] * factor)

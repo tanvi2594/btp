@@ -19,6 +19,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from nshtn.llm.client import ChatClient, Completion, LLMFormatError, LLMSettings
+from nshtn.timing import timed
 
 CACHE_SCHEMA = 2
 
@@ -88,7 +89,8 @@ class CachedClient:
             "asked_at": datetime.now(UTC).isoformat(timespec="seconds"),
         }
         try:
-            done = self._client.complete(messages)
+            with timed("llm_fresh"):
+                done = self._client.complete(messages)
         except LLMFormatError as exc:  # an answer too: the model failed to write JSON
             self._store(path, {"format_error": str(exc)} | asked)
             raise

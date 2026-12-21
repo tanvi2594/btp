@@ -25,7 +25,16 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).parent))
 from campaign import ARMS, FAMILIES, LAST_RUNG, LLM_ARMS, PARTIAL, rows
 
-from nshtn.analysis.stats import cluster_interval, holm, mcnemar, seed_counts, seed_paired_binary, wilcoxon, wilson
+from nshtn.analysis.stats import (
+    cluster_interval,
+    holm,
+    mcnemar,
+    seed_counts,
+    seed_paired_binary,
+    seed_sign_flip,
+    wilcoxon,
+    wilson,
+)
 
 Key = tuple[str, int]
 Row = dict[str, Any]
@@ -43,6 +52,9 @@ LABEL = {
     "rl_naive": "RL-1, no validation",
     "search": "Library search as last rung",
     "oracle": "Exhaustive reference proposer",
+    "v3_fix": "Complete system, revised check 10",
+    "v3_rl_fix": "without learned methods, revised check 10",
+    "rl_naive_fix": "RL-1, no validation (revised shadow)",
     "s_short": "CP-SAT, an eighth of the limit",
     "s_fcfs": "First come, first served",
     "s_planner": "Planner's units, at once",
@@ -71,6 +83,16 @@ COMPARE = [
     ("v3", "search"),
     ("v3", "oracle"),
 ]
+# the revised check 10 (PLAN.md A73), Holm-adjusted as a group of its own, so that the ten
+# planned comparisons above keep the adjustment they were planned with
+REVISION_COMPARE = [
+    ("v3_fix", "v3"),
+    ("v3_fix", "static"),
+    ("v3_fix", "replan"),
+    ("v3_rl_fix", "v3_rl"),
+    ("v3_rl_fix", "rl_naive_fix"),
+]
+REVISION = {"v3_fix", "v3_rl_fix", "rl_naive_fix"}
 SCHEDULERS = ["s_short", "s_fcfs", "s_planner", "s_jit"]
 # what the model adds to the symbolic ladder, how it compares with the learned policy on the same rung,
 # what retrieval and validation add, and whether the choice of model matters
@@ -191,7 +213,11 @@ def _mean(x: list[float]) -> float | None:
 def paired(a: Arm, b: Arm, keys: list[Key], value: Callable[[Row], float]) -> dict[str, Any]:
     diffs = [value(a[k]) - value(b[k]) for k in keys]
     w = wilcoxon(diffs)
-    return {
+    seed_level: dict[str, Any] = {}
+    if all(float(d).is_integer() for d in diffs):  # counts (flights): exact test over seeds
+        s = seed_sign_flip([k[1] for k in keys], [int(d) for d in diffs])
+        seed_level = {"p_seed": s["p"], "seed_clusters": s["clusters"]}
+    return seed_level | {
         "n": len(keys),
         "mean_difference": _mean(diffs),
         "median_difference": _med(diffs),
@@ -236,6 +262,7 @@ def compare(
         ("p_holm", lambda v: v["p"]),
         ("p_seed_holm", lambda v: v["p_seed"]),
         ("p_holm_flights", lambda v: v["flights_in_time"]["p"]),
+        ("p_seed_holm_flights", lambda v: v["flights_in_time"].get("p_seed", 1.0)),
         ("p_holm_delay", lambda v: v["mean_delay_min"]["p"] if v["mean_delay_min"] else 1.0),
     ):
         for name, p in holm({k: get(v) for k, v in out.items()}).items() if out else ():
@@ -321,7 +348,9 @@ def analyse(folder: Path, seeds: range) -> dict[str, Any]:
         if found:
             arms[a] = found
     disrupted = [(f, s) for s in seeds for f in FAMILIES]
-    cpu = [a for a in arms if a not in PARTIAL]
+    # the revised arms (A73) do not narrow the pairing of the others: they are compared on
+    # the episodes they share with it
+    cpu = [a for a in arms if a not in PARTIAL and a not in REVISION]
     common = [k for k in disrupted if cpu and all(k in arms[a] for a in cpu)]
     undisturbed = [("T0", s) for s in seeds if ("T0", s) in arms.get("v3", {})]
     flyable = {s for _, s in undisturbed if completed(arms["v3"][("T0", s)])}
@@ -344,6 +373,10 @@ def analyse(folder: Path, seeds: range) -> dict[str, Any]:
             if (keys := [k for k in common if k[0] == f])
         },
         "comparisons": compare(arms, COMPARE, lambda a, b: common),
+        "revision": compare(arms, REVISION_COMPARE, lambda a, b: [k for k in common if k in arms[a] and k in arms[b]]),
+        "revision_arms": {
+            a: describe(arms[a], [k for k in common if k in arms[a]]) for a in sorted(REVISION) if a in arms
+        },
         "churn": churn(arms, common),
         "traps": traps(arms),
     }
@@ -463,6 +496,7 @@ def test_table(tests: dict[str, Any]) -> list[str]:
         "p seed (Holm)",
         "Flights in time",
         "p (Holm)",
+        "p seed (Holm)",
         "Delay (min)",
         "p (Holm)",
     ]
@@ -482,6 +516,7 @@ def test_table(tests: dict[str, Any]) -> list[str]:
                 _p(t["p_seed_holm"]),
                 f"{t['flights_in_time']['mean_difference']:+}",
                 _p(t["p_holm_flights"]),
+                _p(t.get("p_seed_holm_flights", 1.0)),
                 f"{-delay['mean_difference']:+}" if delay else "-",
                 _p(t["p_holm_delay"]),
             ]
@@ -516,6 +551,11 @@ def text(r: dict[str, Any]) -> str:
         "## Paired comparisons",
         "",
         *test_table(r["comparisons"]),
+        *(
+            ["## Revised check 10 (A73)", "", *arm_table(r["revision_arms"]), *test_table(r["revision"])]
+            if r.get("revision")
+            else []
+        ),
     ]
     arms = list(r["all_seeds"])
     out += ["## Completed by family", ""]
@@ -619,10 +659,13 @@ def main() -> None:
     ap.add_argument("--dir", type=Path, default=Path("runs/v33/test"))
     ap.add_argument("--first-seed", type=int, default=20)
     ap.add_argument("--seeds", type=int, default=20)
+    ap.add_argument("--out", type=Path, help="where to write analysis.json and .md (default: --dir)")
     args = ap.parse_args()
     res = analyse(args.dir, range(args.first_seed, args.first_seed + args.seeds))
-    (args.dir / "analysis.json").write_text(json.dumps(res, indent=1), encoding="utf-8")
-    (args.dir / "analysis.md").write_text(text(res), encoding="utf-8")
+    out = args.out or args.dir
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "analysis.json").write_text(json.dumps(res, indent=1), encoding="utf-8")
+    (out / "analysis.md").write_text(text(res), encoding="utf-8")
     print(text(res))
 
 

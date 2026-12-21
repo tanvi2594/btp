@@ -66,11 +66,20 @@ def seed_paired_binary(seeds: Sequence[int], a: Sequence[bool], b: Sequence[bool
     in a seed together. Dynamic programming counts all sign assignments; it does
     not assume the ten family outcomes of a seed are independent.
     """
-    grouped = seed_counts(seeds, [(int(x) - int(y), 1) for x, y in zip(a, b, strict=True)])
+    return seed_sign_flip(seeds, [int(x) - int(y) for x, y in zip(a, b, strict=True)])
+
+
+def seed_sign_flip(seeds: Sequence[int], diffs: Sequence[int], units: Sequence[int] | None = None) -> dict[str, object]:
+    """Paired integer differences (completions, flights in time) with all of a seed's
+    differences summed and flipped together: an exact sign-flip test over the seeds and a
+    bootstrap interval over the seeds of sum(differences) / sum(units). ``units``: what each
+    difference is out of (flights of the bank; 1 per episode by default)."""
+    units = [1] * len(diffs) if units is None else units
+    grouped = seed_counts(seeds, list(zip(diffs, units, strict=True)))
     if not grouped:
         return {"clusters": 0, "diff": None, "ci": None, "p": None}
     sums = [d for d, _ in grouped]
-    n = sum(count for _, count in grouped)
+    n = sum(count for _, count in grouped) or 1
     observed = abs(sum(sums))
     # Count sign flips of integer aggregate differences exactly, without 2^N enumeration.
     distribution = {0: 1}

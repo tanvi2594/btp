@@ -60,6 +60,7 @@ from nshtn.schedule.store import SolveStore
 from nshtn.seeding import Streams
 from nshtn.sim.engine import Engine, EpisodeResult, Fixed
 from nshtn.sim.faults import FaultModel
+from nshtn.timing import add as add_timing
 from nshtn.trace import EpisodeTrace
 
 UNIT_FACTS = frozenset({"unit_at", "unit_free", "unit_attached", "unit_uses"})
@@ -296,6 +297,7 @@ class ApronScheduler:
             schedule = dispatch(spec, self.travel, method, self.cfg.sim.schedule.jit_margin_s)
         self.calls += 1
         self.cpu_s += time.perf_counter() - t0
+        add_timing("schedule", time.perf_counter() - t0)
         if schedule.ok and schedule.deadline_misses:
             # the best schedule still misses an off-block deadline (C10): hand over to the repair loop
             missed = sorted(
@@ -599,6 +601,7 @@ def run_episode(
         instance = fam.apply_overrides(instance, ov, target, cfg)
     streams = Streams(seed)
     belief = instance.state()
+    t_plan = time.perf_counter()
     planned = plan(domain, belief, network(), d_max=planner.d_max, node_budget=planner.node_budget, use_learned=False)
     if not planned.ok:
         # a gap already in the initial plan (e.g. an aircraft that cannot be dispatched):
@@ -612,6 +615,7 @@ def run_episode(
             assume_gaps=True,
             use_learned=False,
         )
+    add_timing("plan_initial", time.perf_counter() - t_plan)
     if planned.plan is None:
         raise RuntimeError(f"initial plan failed for seed {seed}: {planned.failure}")
     family_id = family.id if family else "T0"

@@ -18,6 +18,7 @@ from nshtn.repair.certificate import FailureCertificate
 from nshtn.repair.proposal import Rejection
 from nshtn.repair.proposers.base import RawProposal
 from nshtn.repair.validator import GapContext
+from nshtn.timing import timed
 
 
 class CertificateRequiredError(RuntimeError):
@@ -46,8 +47,11 @@ class LLMProposer:
         if certificate is None or not certificate.ladder_exhausted:
             raise CertificateRequiredError(f"no ladder-exhausted failure certificate for {ctx.task.id}")
         if self.rag.any and self._retrieval is None:
-            self._retrieval = Retrieval.load(self.rag, ctx.domain)
-        return self.ask(build_messages(ctx, certificate, feedback, self.settings.prompt, self._retrieval), n)
+            with timed("retrieval_load"):
+                self._retrieval = Retrieval.load(self.rag, ctx.domain)
+        with timed("prompt_and_retrieval"):
+            messages = build_messages(ctx, certificate, feedback, self.settings.prompt, self._retrieval)
+        return self.ask(messages, n)
 
     def ask(self, messages: list[dict[str, str]], n: int) -> list[RawProposal]:
         answers: list[RawProposal] = []

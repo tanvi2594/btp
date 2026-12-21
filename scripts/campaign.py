@@ -35,6 +35,7 @@ ROOT = Path(__file__).resolve().parents[1]
 OUT = Path("runs/v33/test")
 FAMILIES = [f"T{i}" for i in range(1, 11)]
 ALL = ["T0", *FAMILIES]
+COMBOS = ["C1", "C2", "C3", "C4", "D2", "D3", "D4"]  # combined disruptions (scripts/make_combinations.py)
 RL = "runs/v33/rl/policy.npz"
 LEARNED = "runs/v33/memory/learned_methods.pkl"
 FULL: dict[str, Any] = {"weights": RL, "learned": LEARNED}
@@ -69,6 +70,21 @@ ARMS: dict[str, tuple[str, dict[str, Any], list[str], str]] = {
     ),
     "search": ("search_budget", {"search_budget": {"node_budget": 20_000}}, FAMILIES, "search over the whole library"),
     "oracle": ("reference", {}, FAMILIES, "upper bound: the exhaustive reference proposer on the last rung"),
+    # technical revision (PLAN.md A73): check 10 keeps work already under way; evaluated on
+    # fresh seeds 40-59, and on the test seeds only to show what it changes there (found there)
+    "v3_fix": ("rl", FULL | {"keep_under_way": True}, ALL, "v3 with check 10 keeping work under way (A73)"),
+    "v3_rl_fix": (
+        "rl",
+        {"weights": RL, "keep_under_way": True},
+        FAMILIES,
+        "v3_rl with check 10 keeping work under way",
+    ),
+    "rl_naive_fix": (
+        "rl",
+        {"weights": RL, "naive": True, "keep_under_way": True},
+        FAMILIES,
+        "rl_naive, its shadow verdicts from the revised check 10",
+    ),
     # schedulers under the complete system
     "s_short": ("rl", FULL | {"solve_limit": 0.25}, ALL, "scheduler: CP-SAT with an eighth of the time limit"),
     "s_fcfs": ("rl", FULL | {"schedule": "fcfs"}, ALL, "scheduler: first come, first served"),
@@ -117,6 +133,18 @@ LLM_ARMS = [
 PRIMARY_LLM_ARMS = ["llm_rag", "llm_plain", "llm_naive", "llm_plain_naive", "chathtn"]
 CPU_ARMS = [a for a in ARMS if a not in LLM_ARMS]
 PARTIAL = [*LLM_ARMS, "uniform", "uniform_naive"]  # arms that do not run every family on every seed
+FRESH_ARMS = [
+    "static",
+    "replan",
+    "v3",
+    "v3_fix",
+    "v3_rl",
+    "v3_rl_fix",
+    "rl_naive",
+    "rl_naive_fix",
+    "uniform",
+    "uniform_naive",
+]
 LAST_RUNG = ("T5", "T6")  # the families whose gaps reach the last rung: only these say anything about PARTIAL
 
 
@@ -132,7 +160,7 @@ def rows(path: Path) -> dict[tuple[str, int], dict[str, Any]]:
             try:
                 r = json.loads(line)
                 key = (r["family"], r["seed"])
-                if r.get("arm") != path.stem or key[0] not in ALL or not isinstance(key[1], int):
+                if r.get("arm") != path.stem or key[0] not in [*ALL, *COMBOS] or not isinstance(key[1], int):
                     raise ValueError("row has a different arm, an unknown family or a noninteger seed")
                 if key in out:
                     raise ValueError(f"duplicate episode {key}")
@@ -212,6 +240,14 @@ def ensure_manifest(out: Path, arm: str, manifest: dict[str, Any]) -> None:
     tmp.replace(path)
 
 
+def families_of(arm: str, only: list[str] | None) -> list[str]:
+    """The arm's families, or those of ``only`` among them; combined disruptions run only when
+    named, and only in arms that run every disrupted family."""
+    own = ARMS[arm][2]
+    picked = [f for f in own if only is None or f in only]
+    return picked + [f for f in (only or []) if f in COMBOS and set(FAMILIES) <= set(own)]
+
+
 def job(arm: str, family: str, seed: int, extra: dict[str, Any], record: Path | None = None) -> dict[str, Any]:
     proposer, opts, _, _ = ARMS[arm]
     row = run_one(family, seed, proposer, opts.get("model"), record, opts | extra)
@@ -246,8 +282,8 @@ def campaign(
         (a, f, s)
         for s in seeds
         for a in arms
-        for f in ARMS[a][2]
-        if (f, s) not in done[a] and (only is None or f in only)
+        for f in families_of(a, only)
+        if (f, s) not in done[a]
     ]
     print(f"{len(queue)} episodes to run over {len(arms)} arm(s) with {workers} workers", flush=True)
     queue.reverse()
@@ -378,7 +414,7 @@ def main() -> None:
     ):
         p = sub.add_parser(name)
         p.add_argument("--arms", nargs="+", choices=list(ARMS))
-        p.add_argument("--families", nargs="+", choices=ALL)
+        p.add_argument("--families", nargs="+", choices=[*ALL, *COMBOS])
         p.add_argument("--first-seed", type=int, default=20)
         p.add_argument("--seeds", type=int, default=20)
         p.add_argument("--workers", type=int, default=workers)

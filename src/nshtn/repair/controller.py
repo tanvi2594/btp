@@ -51,6 +51,7 @@ from nshtn.repair.proposers.chathtn import VERIFIER, ChatHTNFiller
 from nshtn.repair.splice import Splice, assume_routed, splice
 from nshtn.repair.validator import FORMAT_ONLY, CheckFn, GapContext, Validator, ValidatorConfig
 from nshtn.sim.engine import Engine, EpisodeResult, Fixed
+from nshtn.timing import timed
 
 
 class OwnerAdapter(Protocol):
@@ -117,6 +118,12 @@ class RepairConfig:
     joint: bool = True  # joint repair of the aircraft that interact with the gap's owner
     late: bool = True  # a repair refused only for the off-block deadline: that flight fails, the rest goes on
     fallback_replan: bool = True  # full replanning of all remaining work with the encoded library
+    # Technical revision (PLAN.md A73), off in v3.3: when an owner is replanned (check 10, and
+    # locating its gap), the remaining steps of a task already under way are kept and finished
+    # as planned, as full replanning does, instead of being replanned. Without it, units already
+    # positioned for that task are neither free nor released in the planning state, and a task
+    # such as loading cannot be planned again (the false refusal of T5 seed 26).
+    keep_under_way: bool = False
 
 
 class _Site:
@@ -129,8 +136,10 @@ class _Site:
         chain: tuple[TaskInstance, ...],
         drop: set[int],
         at_gap: State | None = None,
+        trigger: int | None = None,
     ) -> None:
         self.c = controller
+        self.trigger = trigger  # the step that failed or would fail: its task is never kept as it is
         self.domain = controller.domain
         self.owner = owner
         self.chain = chain  # ancestors of the gap task, outermost first
@@ -165,8 +174,10 @@ class _Site:
             if adapter.committed(engine.actions[i], self.state)
             and any(self._achieved(task_id) for task_id in paths.get(i, ())[1:])
         }
-        committed = sorted(outside | tails)
         state = self.state
+        if self.c.cfg.keep_under_way:
+            tails |= self._under_way(mine - tails - outside, state)
+        committed = sorted(outside | tails)
         for i in committed:
             state = self.domain.apply(state, engine.actions[i])
         if relaxed:
@@ -183,6 +194,33 @@ class _Site:
         # an owner that waits for another to leave is planned as if it had left; the splice
         # check then places its steps after the other's
         return committed, adapter.vacated(state, owners)
+
+    def _under_way(self, steps: set[int], state: State) -> set[int]:
+        """Of ``steps``, those of a task already under way that can still be finished as
+        planned: in plan order, while each is applicable (a step that no longer is, such as
+        one whose unit has failed, leaves that task to be replanned). The task of the step that
+        failed (or would fail) and the gap's chain are never kept."""
+        engine = self.c.engine
+        paths = {s.index: s.task_path for s in engine.plan.steps}
+        under_way = {paths[j][-1] for j in engine.started if paths.get(j)}
+        chain = {t.id for t in self.chain} | set(paths.get(self.trigger, ())[-1:] if self.trigger is not None else ())
+        order = sorted(steps, key=lambda i: (engine.schedule.start.get(i, 0), i))
+        broken: set[str] = set()
+        while True:  # a task that cannot be finished is left out whole, and the rest checked again
+            kept: set[int] = set()
+            now = state
+            for i in order:
+                path = paths.get(i, ())
+                task = path[-1] if path else None
+                if task is None or task not in under_way or task in broken or task in chain:
+                    continue
+                if not self.domain.applicable(now, engine.actions[i], temporal=False).ok:
+                    broken.add(task)
+                    break
+                kept.add(i)
+                now = self.domain.apply(now, engine.actions[i])
+            else:
+                return kept
 
     def _achieved(self, task_id: str) -> bool:
         name, _, rest = task_id.partition("(")
@@ -773,7 +811,8 @@ class RepairController:
                 final_reason = f"repair limit ({self.cfg.max_repairs}) reached: {self.engine.stop_reason}"
                 break
             tag = self._repair_step_failure()
-            outcome = self._handle()
+            with timed("recovery"):
+                outcome = self._handle()
             if tag and self.records:
                 self.records[-1].update(tag)
             if outcome is None:
@@ -855,7 +894,7 @@ class RepairController:
             return None
         top = self.adapter.owner_task(owner)
         drop = {step} | set(self.owned_steps({owner}))
-        site = _Site(self, owner, (), drop)
+        site = _Site(self, owner, (), drop, trigger=step)
 
         # encoded alternative / new branch: the library re-refines the owner's work
         spliced = site.splice_for(top, [])
@@ -920,7 +959,7 @@ class RepairController:
                 use_learned=False,
             )
             at_gap = probe.reached.get(gap.task.id, gap.state)
-        site = _Site(self, owner, gap.parent_chain, drop, at_gap=at_gap)
+        site = _Site(self, owner, gap.parent_chain, drop, at_gap=at_gap, trigger=step)
         if self.on_gap is not None:
             self.on_gap(site, gap.task)
         ladder = Ladder(site, self.validator, self.cfg.ladder, self.proposer, gate=self.gate)

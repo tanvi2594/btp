@@ -31,6 +31,7 @@ from nshtn.core.methods import Binding, Method, SubtaskTemplate
 from nshtn.core.rules import RuleResult
 from nshtn.core.state import Atom, Literal, State
 from nshtn.core.tasks import TaskInstance, task_key
+from nshtn.timing import timed
 
 NetItem = TaskInstance | GroundAction
 
@@ -609,4 +610,5 @@ def plan(
     if d_max < 1:
         raise ValueError("d_max must be at least 1")
     planner = _Planner(domain, d_max, fixed, assume_gaps, temporal, use_learned, node_budget, skip_satisfied)
-    return planner.run(_initial(network, state, domain))
+    with timed("htn_plan"):
+        return planner.run(_initial(network, state, domain))

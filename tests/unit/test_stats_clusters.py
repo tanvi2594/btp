@@ -45,3 +45,14 @@ def test_seed_cluster_difference_preserves_negative_and_unequal_counts() -> None
     result = seed_paired_binary([20, 20, 21], [False, False, True], [True, True, False])
     assert result["diff"] == pytest.approx(-1 / 3)
     assert result["p"] == 1.0
+
+
+def test_seed_level_flights_sum_each_seed_before_flipping() -> None:
+    from nshtn.analysis.stats import seed_sign_flip
+
+    # three seeds, each better by some flights: 1/2^3 of sign patterns are as extreme each way
+    result = seed_sign_flip([20, 20, 21, 22], [2, 1, 4, 1], units=[10, 10, 12, 9])
+    assert result["clusters"] == 3 and result["p"] == pytest.approx(2 / 8)
+    assert result["diff"] == pytest.approx(8 / 41)
+    # a seed with no difference carries no evidence either way
+    assert seed_sign_flip([20, 21], [0, 0])["p"] == 1.0

@@ -19,6 +19,7 @@ from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 from typing import Any
 
+from nshtn import timing
 from nshtn.core.domain import Domain
 from nshtn.core.tasks import TaskInstance
 from nshtn.domains.apron.config import ApronConfig, load_apron
@@ -42,6 +43,7 @@ from nshtn.rl.policy import LinearPolicy
 from nshtn.rl.proposer import RLProposer
 
 FAMILIES = domain_config_dir("apron") / "v0" / "families"
+COMBINATIONS = domain_config_dir("apron") / "v0" / "combinations"  # scripts/make_combinations.py
 _CACHE: dict[str, tuple[ApronConfig, Domain]] = {}
 _LEARNED: dict[str, Domain] = {}
 
@@ -97,7 +99,8 @@ def run_one(
         cfg = cfg.model_copy(update={"sim": cfg.sim.model_copy(update={"schedule": schedule})})
     if opts.get("learned"):
         domain = _learned(opts["learned"])
-    family: FamilySpec = load_family(FAMILIES / f"{family_id}.yaml")
+    path = FAMILIES / f"{family_id}.yaml"
+    family: FamilySpec = load_family(path if path.exists() else COMBINATIONS / f"{family_id}.yaml")
     settings = load_repair_settings()
     overrides = {k: opts[k] for k in ("attempts_per_level", "levels") if opts.get(k)}
     if overrides:  # a controlled ablation (e.g. capping LLM calls per gap); both arms use the same caps
@@ -173,11 +176,12 @@ def run_one(
                 }
             )
 
+    timing.reset()
     t0 = time.perf_counter()
     try:
         overrides = {
             k: opts[k]
-            for k in ("mode", "naive", "node_budget", "joint", "late", "fallback_replan")
+            for k in ("mode", "naive", "node_budget", "joint", "late", "fallback_replan", "keep_under_way")
             if opts.get(k) is not None
         }
         ep = run_episode(
@@ -252,6 +256,7 @@ def run_one(
         "schedule_cpu_s": round(ep.schedule_cpu_s, 1),
         "schedule_calls": ep.schedule_calls,
         "wall_s": round(time.perf_counter() - t0, 1),
+        "timings": timing.snapshot(),  # {part: [seconds, calls]}: recorded, never used (nshtn.timing)
     }
 
 

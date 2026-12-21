@@ -32,6 +32,7 @@ from nshtn.core.domain import Domain
 from nshtn.core.state import Literal, State
 from nshtn.core.tasks import TaskInstance
 from nshtn.repair.proposal import Proposal, Rejection, Verdict, parse_proposal
+from nshtn.timing import add as add_timing
 
 CheckFn = Callable[[Sequence[GroundAction]], Rejection | None]
 
@@ -91,7 +92,9 @@ class Validator:
                 return None
             t0 = time.perf_counter()
             result = fn()
-            timings[check] = (time.perf_counter() - t0) * 1000
+            spent = time.perf_counter() - t0
+            timings[check] = spent * 1000
+            add_timing(f"check_{check}", spent)
             if result is None:
                 passed.append(check)
             return result

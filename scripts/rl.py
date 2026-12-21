@@ -50,7 +50,14 @@ def _policy(path: str | None) -> LinearPolicy:
 
 
 def episode_worker(
-    mode: str, family_id: str, seed: int, weights: dict[str, str], group: int, out: str, temperature: float = 1.0
+    mode: str,
+    family_id: str,
+    seed: int,
+    weights: dict[str, str],
+    group: int,
+    out: str,
+    temperature: float = 1.0,
+    llm: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     from nshtn.domains.apron.simulation import run_episode
 
@@ -65,6 +72,7 @@ def episode_worker(
     rng = np.random.default_rng(1000 * seed + sum(map(ord, family_id)))
     groups: list[list[Trajectory]] = []
     rows: list[dict[str, Any]] = []
+    asker = _llm_proposer(llm, family_id, seed) if llm else None
 
     def on_gap(site: Any, task: Any) -> None:
         state = site.at_gap
@@ -146,6 +154,8 @@ def episode_worker(
             "nodes": found.nodes,
             "ms": round((time.perf_counter() - t0) * 1000),
         }
+        if asker is not None:
+            row["llm"] = _ask_llm(asker, site, task, ctx, validator, llm or {})
         rows.append(row)
 
     t0 = time.perf_counter()
@@ -167,6 +177,128 @@ def episode_worker(
         "rows": rows,
         "wall_s": round(time.perf_counter() - t0),
     }
+
+
+def _llm_proposer(llm: dict[str, Any], family_id: str, seed: int) -> Any:
+    """The LLM proposer of the arm llm_rag, with its retrieval memory minus the held-out family."""
+    from nshtn.llm.cache import CachedClient
+    from nshtn.llm.client import OpenAICompatibleClient, load_llm_settings
+    from nshtn.llm.rag import RagSettings
+    from nshtn.paths import config_dir
+    from nshtn.repair.proposers.llm import LLMProposer
+
+    settings = load_llm_settings(config_dir() / llm["config"])
+    rag = RagSettings(rerank=True, memory=llm["memory"], procedures=llm["procedures"])
+    settings = settings.model_copy(update={"rag": rag})
+    log = Path(llm["cache"]).parent / "logs" / f"{family_id}-{seed}.jsonl"
+    client = CachedClient(
+        settings, Path(llm["cache"]) / f"{family_id}-{seed}", lambda: OpenAICompatibleClient(settings, log)
+    )
+    return LLMProposer(settings, client=client, log_path=log)
+
+
+def _ask_llm(asker: Any, site: Any, task: Any, ctx: Any, validator: Validator, llm: dict[str, Any]) -> dict[str, Any]:
+    """Up to ``attempts`` LLM proposals with the validator's feedback, as on the ladder's last rung.
+    The certificate says what is true here: the encoded methods failed, no learned method of an
+    unseen family exists, and search is not run first (every gap is asked, for the comparison)."""
+    from nshtn.repair.certificate import FailureCertificate, RungRecord
+    from nshtn.repair.ladder import _best, _tried
+
+    encoded = site.refine(task, use_learned=False, temporal=True)
+    state = site.predicted_state()
+    certificate = FailureCertificate(
+        gap_id=f"lofo-{task.id}",
+        task_id=task.id,
+        task_name=task.name,
+        task_args=list(task.args),
+        level=0,
+        parent_chain=[p.id for p in ctx.parent_chain],
+        state_digest=state.digest(),
+        relevant_facts=[list(a) for a in sorted(state.facts) if any(x in a for x in task.args)][:200],
+        methods_tried=_tried(encoded.failure),
+        rungs=[
+            RungRecord(
+                rung="planner", outcome="failed", detail=encoded.failure.reason if encoded.failure else "no plan"
+            ),
+            RungRecord(rung="learned", outcome="not_applicable", detail="no learned method for this kind of gap"),
+            RungRecord(rung="reschedule", outcome="not_applicable"),
+            RungRecord(rung="search", outcome="not_applicable", detail="not run"),
+        ],
+    )
+    t0 = time.perf_counter()
+    calls_before, tokens_before = asker.llm_calls, asker.prompt_tokens + asker.completion_tokens
+    feedback: list[Any] = []
+    checks: list[int | None] = []
+    first, hit_at = None, None
+    for k in range(llm.get("attempts", 4)):
+        raws = asker.propose(ctx, feedback, 1, certificate)
+        if not raws:
+            break
+        verdict = validator.validate(raws[0], ctx)
+        checks.append(verdict.first_failed_check)
+        if first is None:
+            first = verdict.admitted
+        if verdict.admitted:
+            hit_at = k + 1
+            break
+        assert verdict.rejection is not None
+        feedback.append(_best([verdict.rejection]))
+    return {
+        "first": bool(first),
+        "any": hit_at is not None,
+        "validations": len(checks),
+        "hit_at": hit_at,
+        "checks": checks,
+        "calls": asker.llm_calls - calls_before,
+        "tokens": asker.prompt_tokens + asker.completion_tokens - tokens_before,
+        "unavailable": asker.unavailable,
+        "ms": round((time.perf_counter() - t0) * 1000),
+    }
+
+
+def cmd_lofo_llm(args: argparse.Namespace) -> None:
+    """Technical revision (review item A3): the held-out policy, bounded search and the LLM on the
+    same live gaps of each held-out family. The LLM's retrieval memory leaves out the held-out
+    family's cases, so the family is as new to it as to the policy (the procedure corpus is the
+    domain's manuals and stays). Development seeds 0-4, as in the v3.3 study."""
+    out_dir = Path(args.out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    families = args.families or GAP_FAMILIES
+    cases = [json.loads(x) for x in Path(args.memory).read_text(encoding="utf-8").splitlines() if x.strip()]
+    jobs = []
+    for fam in families:
+        memory = out_dir / f"memory_minus_{fam}.jsonl"
+        memory.write_text("".join(json.dumps(c) + "\n" for c in cases if c["family"] != fam), encoding="utf-8")
+        llm = {
+            "config": args.llm_config,
+            "memory": str(memory.resolve()),
+            "procedures": args.procedures,
+            "cache": str((out_dir / "llm_cache").resolve()),
+            "attempts": args.attempts,
+        }
+        weights = {"sft": str(OUT / "sft.npz"), "sft_lofo": str(OUT / "lofo" / f"sft_minus_{fam}.npz")}
+        jobs += [
+            ("eval", fam, s, weights, args.group, "", 1.0, llm)
+            for s in range(args.first_seed, args.first_seed + args.seeds)
+        ]
+    rows_path = out_dir / "rows.jsonl"
+    done = set()
+    if rows_path.exists():
+        done = {(r["family"], r["seed"]) for r in map(json.loads, rows_path.read_text(encoding="utf-8").splitlines())}
+    status_path = out_dir / "episodes.jsonl"
+    seen = set()
+    if status_path.exists():
+        seen = {(r["family"], r["seed"]) for r in map(json.loads, status_path.read_text(encoding="utf-8").splitlines())}
+    jobs = [j for j in jobs if (j[1], j[2]) not in done | seen]
+    print(f"{len(jobs)} episodes to run", flush=True)
+    with ProcessPoolExecutor(args.workers) as pool:
+        for r in pool.map(episode_worker, *zip(*jobs, strict=True)):
+            with rows_path.open("a", encoding="utf-8") as fh:
+                for row in r["rows"]:
+                    fh.write(json.dumps(row) + "\n")
+            with status_path.open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps({k: r[k] for k in ("family", "seed", "status", "wall_s")}) + "\n")
+            print(r["family"], r["seed"], r["status"], len(r["rows"]), "gaps", r["wall_s"], "s", flush=True)
 
 
 def cmd_offline(args: argparse.Namespace) -> None:
@@ -322,9 +454,22 @@ def main() -> None:
     lo.add_argument("--group", type=int, default=8)
     lo.add_argument("--workers", type=int, default=2)
     lo.add_argument("--out", default="lofo_eval.jsonl")
+    ll = sub.add_parser("lofo_llm")
+    ll.add_argument("--families", nargs="+")
+    ll.add_argument("--first-seed", type=int, default=0)
+    ll.add_argument("--seeds", type=int, default=5)
+    ll.add_argument("--group", type=int, default=8)
+    ll.add_argument("--attempts", type=int, default=4, help="LLM proposals per gap, as attempts_per_level")
+    ll.add_argument("--workers", type=int, default=2)
+    ll.add_argument("--memory", default="runs/v33/memory/cases.jsonl")
+    ll.add_argument("--procedures", default="configs/domains/apron/v0/procedures.yaml")
+    ll.add_argument("--llm-config", default="llm_nvidia.yaml")
+    ll.add_argument("--out-dir", default="runs/v33_review/lofo_llm")
     args = ap.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
-    {"offline": cmd_offline, "grpo": cmd_grpo, "eval": cmd_eval, "lofo": cmd_lofo}[args.cmd](args)
+    {"offline": cmd_offline, "grpo": cmd_grpo, "eval": cmd_eval, "lofo": cmd_lofo, "lofo_llm": cmd_lofo_llm}[args.cmd](
+        args
+    )
 
 
 if __name__ == "__main__":
