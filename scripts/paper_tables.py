@@ -18,6 +18,8 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 V33 = ROOT / "runs" / "v33"
+REVIEW = ROOT / "runs" / "v33_review"  # the technical revision (PLAN.md A70-A76)
+REPORT = ROOT / "docs" / "final_report" / "report.md"
 PAPER = ROOT / "docs" / "paper" / "paper.md"
 Rows = list[list[str]]
 SKIP = ("no_target", "no_impact")  # the disruption found nothing to strike
@@ -65,8 +67,11 @@ def lines(path: Path) -> list[dict[str, Any]]:
 
 
 def share(d: dict[str, Any], ci: bool = False) -> str:
+    """k/n (pct; CI). The interval is the seed-cluster bootstrap where the analysis has one
+    (the 20 test seeds are the independent units; A71), else Wilson's."""
     text = f"{d['k']}/{d['n']} ({d['pct']:.0f}%"
-    return text + (f"; {d['ci'][0]:.0f}-{d['ci'][1]:.0f})" if ci else ")")
+    low, high = d.get("seed_ci") or d["ci"]
+    return text + (f"; {low:.0f}-{high:.0f})" if ci else ")")
 
 
 def minutes(x: float | None) -> str:
@@ -138,13 +143,15 @@ def tests(test: Path) -> Rows | None:
     ]
     for key, c in res["comparisons"].items():
         a, b = key.split(" vs ")
-        low, high = c["ci_pp"]
+        low, high = c.get("seed_ci_pp") or c["ci_pp"]
         f = c["flights_in_time"]
         difference = f"{c['difference_pp']:+.1f} points ({low:+.1f} to {high:+.1f})"
         only = f"{c['only_a']} / {c['only_b']}"
         flights = f"{f['mean_difference']:+.2f}"
         pair = f"{names.get(a, a).replace('**', '')} / {names.get(b, b)}"
-        rows.append([pair, only, difference, pval(c["p_holm"]), flights, pval(c["p_holm_flights"])])
+        p_banks = c.get("p_seed_holm", c["p_holm"])
+        p_flights = c.get("p_seed_holm_flights", c["p_holm_flights"])
+        rows.append([pair, only, difference, pval(p_banks), flights, pval(p_flights)])
     return rows
 
 
@@ -329,6 +336,371 @@ def cost(test: Path) -> Rows | None:
     return rows
 
 
+# ---- the technical revision: tables from runs/v33_review (PLAN.md A70-A76) ----
+
+
+def _ledger(path: Path) -> list[dict[str, Any]]:
+    return [r for r in lines(path) if r.get("family") != "T0"]
+
+
+def llmall(test: Path) -> Rows | None:
+    """The primary model's five arms on every slot of T1-T10 (review item 1)."""
+    res = read(REVIEW / "final" / "analysis.json") or read(REVIEW / "test" / "analysis.json")
+    if not res or not res.get("llm_all_families"):
+        return None
+    arms = res["llm_all_families"]["arms"]
+    labels = dict(LLM) | {"llm_plain_naive": "qwen4-35b-a3b, neither retrieval nor validation"}
+    rows = [
+        [
+            "Arm",
+            "Banks completed (95% CI)",
+            "Flights out in time",
+            "Banks asking the model",
+            "Requests",
+            "Invalid repairs executed",
+        ]
+    ]
+    for a in ("llm_rag", "llm_plain", "llm_naive", "llm_plain_naive", "chathtn"):
+        if a not in arms:
+            continue
+        x = arms[a]
+        ledger = {(r["family"], r["seed"]): r for r in _ledger(REVIEW / "test" / f"{a}.jsonl")}
+        asking = sum(1 for r in ledger.values() if r.get("llm_calls"))
+        rows.append(
+            [
+                labels.get(a, a),
+                share(x["completed"], True),
+                share(x["flights_in_time"]),
+                f"{asking}/{len(ledger)}",
+                str(x.get("llm_calls") or 0),
+                str(x["executed_but_invalid"]),
+            ]
+        )
+    return rows
+
+
+def llmtests(test: Path) -> Rows | None:
+    res = read(REVIEW / "final" / "analysis.json") or read(REVIEW / "test" / "analysis.json")
+    if not res or not res.get("llm_all_families"):
+        return None
+    names = dict(ARMS) | dict(LLM) | {"llm_plain_naive": "neither"}
+    rows = [
+        [
+            "Arms compared (T1-T10)",
+            "Banks only the first / only the second completed",
+            "Difference (95% CI)",
+            "p (seeds, Holm)",
+        ]
+    ]
+    for key, c in res["llm_all_families"]["comparisons"].items():
+        a, b = key.split(" vs ")
+        low, high = c.get("seed_ci_pp") or c["ci_pp"]
+        pair = f"{names.get(a, a).replace('**', '')} / {names.get(b, b).replace('**', '')}"
+        rows.append(
+            [
+                pair,
+                f"{c['only_a']} / {c['only_b']}",
+                f"{c['difference_pp']:+.1f} points ({low:+.1f} to {high:+.1f})",
+                pval(c.get("p_seed_holm", c.get("p_holm", c["p"]))),
+            ]
+        )
+    return rows
+
+
+def check10(test: Path) -> Rows | None:
+    """The revised check 10 (A73): fresh seeds 40-59, and the test seeds disclosed."""
+    rows = [
+        [
+            "Seeds",
+            "Arm",
+            "Banks completed (95% CI)",
+            "Flights out in time",
+            "Only revised / only unchanged",
+            "p (seeds)",
+        ]
+    ]
+    for name, folder in (("fresh 40-59", REVIEW / "fresh"), ("test 20-39 (post hoc)", REVIEW / "final")):
+        res = read(folder / "analysis.json")
+        if not res:
+            continue
+        both = res["all_seeds"] | res.get("revision_arms", {})
+        rev = res.get("revision", {})
+        for a, b in (("v3", None), ("v3_fix", "v3"), ("replan", None), ("static", None)):
+            if a not in both:
+                continue
+            c = rev.get(f"{a} vs {b}") if b else None
+            rows.append(
+                [
+                    name,
+                    dict(ARMS).get(a, "Complete system, revised check 10").replace("**", ""),
+                    share(both[a]["completed"], True),
+                    share(both[a]["flights_in_time"]),
+                    f"{c['only_a']} / {c['only_b']}" if c else "-",
+                    pval(c["p_seed"]) if c else "-",
+                ]
+            )
+    return rows if len(rows) > 1 else None
+
+
+def _tables() -> dict[str, Any] | None:
+    return read(REVIEW / "tables" / "review_tables.json")
+
+
+def natural(test: Path) -> Rows | None:
+    """The validator on errors that occurred naturally (review A2)."""
+    res = _tables()
+    if not res or not res.get("validator"):
+        return None
+    names = {
+        "rl_naive": "Learned policy",
+        "rl_naive_fix": "Learned policy (revised check 10)",
+        "uniform_naive": "Untrained policy",
+        "uniform_naive_fix": "Untrained policy (revised check 10)",
+        "llm_naive": "qwen4-35b-a3b",
+        "llm_plain_naive": "qwen4-35b-a3b, no retrieval",
+        "qwen_naive": "qwen3.8-27b",
+    }
+    rows = [
+        [
+            "Proposer (executed unvalidated)",
+            "Proposals",
+            "Refused and harmful",
+            "Refused but harmless",
+            "Admitted but harmful",
+            "Admitted and harmless",
+            "Refused by check",
+        ]
+    ]
+    for a, d in res["validator"].items():
+        c = d["confusion"]
+        checks = ", ".join(f"{k.split()[1]}: {v}" for k, v in _by_check(d["rejections_by_check"]).items())
+        rows.append(
+            [
+                names.get(a, a),
+                str(d["proposals"]),
+                str(c.get("rejected/harmful", 0)),
+                str(c.get("rejected/harmless", 0)),
+                str(c.get("admitted/harmful", 0)),
+                str(c.get("admitted/harmless", 0)),
+                checks or "-",
+            ]
+        )
+    return rows
+
+
+def _by_check(d: dict[str, int]) -> dict[str, int]:
+    out: dict[str, int] = {}
+    for k, v in d.items():
+        key = " ".join(k.split()[:2])
+        out[key] = out.get(key, 0) + v
+    return dict(sorted(out.items(), key=lambda kv: int(kv[0].split()[1])))
+
+
+def failures(test: Path) -> Rows | None:
+    res = _tables()
+    if not res or not res.get("failures"):
+        return None
+    rows = [
+        [
+            "Bank",
+            "Arm",
+            "Flights in time",
+            "Where it stopped",
+            "Proposals refused (by check)",
+            "Exhaustive reference",
+            "Full replanning",
+            "Cause",
+        ]
+    ]
+    for arm, items in res["failures"].items():
+        for f in items:
+            rej = ", ".join(f"{k}: {v}" for k, v in f["rejected_by_check"].items()) or "-"
+            rows.append(
+                [
+                    f["bank"],
+                    arm,
+                    f["flights_in_time"],
+                    f"{f['stopped_at'] or 'before the start'}",
+                    rej,
+                    str(f["others"].get("oracle") or "-"),
+                    str(f["others"].get("replan") or "-"),
+                    CAUSES.get(f["bank"], ""),
+                ]
+            )
+    return rows
+
+
+CAUSES = {
+    "T3/21": "every other dispenser and both bowsers are attached to other aircraft",
+    "T3/33": "as T3/21, at fuel(V12a)",
+    "T9/33": "as T3/33, after three admitted stairs repairs",
+    "T5/26": "check 10 refused the correct MEL repair (A68; revised in A73)",
+    "T7/34": "the TSAT falls after the off-block deadline; start-up approval is unreachable",
+    "T6/34": "no initial plan under low visibility (A65); left out for every arm",
+}
+
+
+def lofollm(test: Path) -> Rows | None:
+    res = _tables()
+    if not res or not res.get("lofo_llm"):
+        return None
+    rows = [
+        [
+            "Held-out family",
+            "Gaps",
+            "Policy, family seen",
+            "Policy, held out",
+            "Search",
+            "LLM, family not in memory",
+            "Held-out policy, then LLM",
+        ]
+    ]
+    for fam, d in res["lofo_llm"]["families"].items():
+        rows.append(
+            [
+                fam if fam != "all" else "**All**",
+                str(d["gaps"]),
+                str(d["policy_seen"]),
+                f"{d['policy_held_out']} ({d['policy_held_out_first']})",
+                str(d["search"]),
+                f"{d['llm_within_4']} ({d['llm_first']})",
+                str(d["held_out_then_llm"]),
+            ]
+        )
+    return rows
+
+
+def repeats(test: Path) -> Rows | None:
+    res = _tables()
+    rep = (res or {}).get("repeats")
+    if not rep or len(rep["runs"]) < 2:
+        return None
+    rows = [
+        ["Run", "Banks completed", "Flights out in time", "Requests", "Tokens", "Seconds per request", "Asked (UTC)"]
+    ]
+    for d, v in rep["runs"].items():
+        name = "main run" if d.endswith("test") else f"repeat {d.rsplit('_', 1)[-1]}"
+        rows.append(
+            [
+                name,
+                f"{v['completed']}/{v['episodes']}",
+                str(v["flights_in_time"]),
+                str(v["requests"]),
+                str(v["tokens"]),
+                str(v["latency_s_per_request"]),
+                f"{(v['first_asked'] or '')[:10]} {(v['first_asked'] or '')[11:16]}-{(v['last_asked'] or '')[11:16]}",
+            ]
+        )
+    return rows
+
+
+def scaling(test: Path) -> Rows | None:
+    data = lines(REVIEW / "scaling" / "rows.jsonl")
+    if not data:
+        return None
+    groups: dict[tuple[Any, ...], list[dict[str, Any]]] = {}
+    for r in data:
+        groups.setdefault((r["family"], r["tails"], r["stands"], r["resources"]), []).append(r)
+    rows = [
+        [
+            "Disruptions",
+            "Rotations",
+            "Stands",
+            "Resources",
+            "Banks run",
+            "Completed",
+            "Flights in time",
+            "Initial plan (s)",
+            "Scheduling (s)",
+            "Validation (s)",
+            "Episode (s)",
+        ]
+    ]
+    n_dis = {"T3": 1, "D2": 2, "D3": 3, "D4": 4}
+    for key in sorted(groups, key=lambda k: (n_dis.get(k[0], 9), k[3], k[1], k[2])):
+        mine = groups[key]
+        ran = [r for r in mine if r["status"] not in ("infeasible", "error")]
+        med = lambda xs: f"{sorted(xs)[len(xs) // 2]:.1f}" if xs else "-"  # noqa: E731
+        t = lambda r, *names: sum((r.get("timings") or {}).get(n, [0, 0])[0] for n in names)  # noqa: E731
+        checks = [f"check_{i}" for i in range(1, 11)]
+        flights = (sum(r.get("departed_in_time") or 0 for r in ran), sum(r.get("departures") or 0 for r in ran))
+        rows.append(
+            [
+                str(n_dis.get(key[0], key[0])),
+                str(key[1]),
+                str(key[2]),
+                f"x{key[3]:g}",
+                f"{len(ran)} of {len(mine)}",
+                str(sum(r["status"] == "completed" for r in ran)),
+                f"{flights[0]}/{flights[1]}" if ran else "-",
+                med([t(r, "plan_initial") for r in ran]),
+                med([t(r, "schedule") for r in ran]),
+                med([t(r, *checks) for r in ran]),
+                med([r["wall_s"] for r in ran]),
+            ]
+        )
+    return rows
+
+
+def combined(test: Path) -> Rows | None:
+    names = {
+        "v3": "Complete system",
+        "v3_fix": "Revised check 10",
+        "v3_nojoint": "Without joint repair",
+        "replan": "Full replanning",
+        "static": "Static HTN",
+    }
+    data = {a: _ledger(REVIEW / "combined" / f"{a}.jsonl") for a in names}
+    if not any(data.values()):
+        return None
+    what = {
+        "C1": "dispenser fails + crew delay",
+        "C2": "low visibility + MEL item",
+        "C3": "loader jams + late inbound",
+        "C4": "GPU, dispenser and loader fail",
+    }
+    rows = [["Combination", *names.values()]]
+    for c, label in what.items():
+        cells = []
+        for a in names:
+            mine = [r for r in data[a] if r["family"] == c and r["status"] not in ("no_target", "error")]
+            done = sum(r["status"] == "completed" for r in mine)
+            fl = sum((r.get("metrics") or {}).get("departed_in_time") or 0 for r in mine)
+            dep = sum((r.get("metrics") or {}).get("departures") or 0 for r in mine)
+            cells.append(f"{done}/{len(mine)}; {100 * fl / dep:.0f}%" if dep else "-")
+        rows.append([f"{c} ({label})", *cells])
+    return rows
+
+
+def costparts(test: Path) -> Rows | None:
+    res = _tables()
+    cost = (res or {}).get("cost") or {}
+    fams = cost.get("v3_fix")
+    if not fams:
+        return None
+    rows = [
+        [
+            "Family",
+            "Episode (s)",
+            "Initial plan",
+            "All HTN planning",
+            "CP-SAT",
+            "Validation",
+            "of which check 10",
+            "Recovery",
+        ]
+    ]
+    for fam, d in fams.items():
+        rows.append(
+            [
+                fam,
+                f"{d['episode_s']:.0f}",
+                *(f"{d[k]:.1f}" for k in ("plan_initial", "htn_plan", "schedule", "checks", "check_10", "recovery")),
+            ]
+        )
+    return rows
+
+
 TABLES: dict[str, Callable[[Path], Rows | None]] = {
     "campaign": campaign,
     "tests": tests,
@@ -339,6 +711,16 @@ TABLES: dict[str, Callable[[Path], Rows | None]] = {
     "planners": planners,
     "lofo": lofo,
     "cost": cost,
+    "llmall": llmall,
+    "llmtests": llmtests,
+    "check10": check10,
+    "natural": natural,
+    "failures": failures,
+    "lofollm": lofollm,
+    "repeats": repeats,
+    "scaling": scaling,
+    "combined": combined,
+    "costparts": costparts,
 }
 
 
@@ -351,9 +733,12 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--test", type=Path, default=V33 / "test")
     ap.add_argument("--show", action="store_true")
+    ap.add_argument("--report", action="store_true", help="fill the final report's tables (labels r_<name>)")
     args = ap.parse_args()
-    text = PAPER.read_text(encoding="utf-8")
-    for label, make in TABLES.items():
+    doc = REPORT if args.report else PAPER
+    text = doc.read_text(encoding="utf-8")
+    for name, make in TABLES.items():
+        label = f"r_{name}" if args.report else name
         rows = make(args.test)
         if rows is None:
             print(f"{label}: no results yet")
@@ -363,12 +748,12 @@ def main() -> None:
             continue
         found = re.compile(rf"(^!table {label} \| [^\n]*\n)(?:\|[^\n]*\n?)*", re.M)
         if not found.search(text):
-            print(f"{label}: not in the paper")
+            print(f"{label}: not in {doc.name}")
             continue
         text = found.sub(lambda m, rows=rows: m.group(1) + markdown(rows) + "\n", text)
         print(f"{label}: {len(rows) - 1} rows")
     if not args.show:
-        PAPER.write_text(text, encoding="utf-8", newline="\n")
+        doc.write_text(text, encoding="utf-8", newline="\n")
 
 
 if __name__ == "__main__":

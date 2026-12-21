@@ -276,6 +276,71 @@ def repeats(dirs: list[str], arm: str = "llm_rag") -> dict[str, Any]:
     }
 
 
+def lofo_llm(path: Path) -> dict[str, Any]:
+    """Unseen families (review A3, PLAN.md A76): on the same live gaps of each held-out family,
+    the policy trained on all families, the policy trained without the family, bounded search and
+    the LLM whose memory leaves the family out; up to four proposals each for the comparison, and
+    the LLM as a fallback after the held-out policy."""
+    from nshtn.analysis.stats import mcnemar, seed_paired_binary
+
+    if not path.exists():
+        return {}
+    rows = [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines() if x.strip()]
+    rows = [r for r in rows if "llm" in r]
+
+    def within(r: dict[str, Any], who: str, k: int) -> bool:
+        d = r[who]
+        return bool(d.get("any")) and (d.get("hit_at") or 1) <= k
+
+    fams = sorted({r["family"] for r in rows}, key=lambda f: int(f[1:]))
+    table = {}
+    for fam in [*fams, "all"]:
+        mine = [r for r in rows if fam in ("all", r["family"])]
+        table[fam] = {
+            "gaps": len(mine),
+            "policy_seen": sum(within(r, "sft", 8) for r in mine),
+            "policy_held_out": sum(within(r, "sft_lofo", 8) for r in mine),
+            "policy_held_out_within_4": sum(within(r, "sft_lofo", 4) for r in mine),
+            "policy_held_out_first": sum(bool(r["sft_lofo"].get("first")) for r in mine),
+            "search": sum(bool(r["search"].get("any")) for r in mine),
+            "llm_within_4": sum(within(r, "llm", 4) for r in mine),
+            "llm_first": sum(bool(r["llm"].get("first")) for r in mine),
+            "held_out_then_llm": sum(within(r, "sft_lofo", 8) or within(r, "llm", 4) for r in mine),
+        }
+    llm = [within(r, "llm", 4) for r in rows]
+    pol = [within(r, "sft_lofo", 4) for r in rows]
+    test = mcnemar(llm, pol)
+    episodes = {(r["family"], r["seed"]) for r in rows}
+    by_seed = seed_paired_binary([r["seed"] for r in rows], llm, pol) if rows else None
+    failures: Counter[str] = Counter()
+    for r in rows:
+        if not within(r, "llm", 4):
+            checks = [c for c in r["llm"].get("checks", []) if c is not None]
+            failures[
+                "no answer"
+                if r["llm"].get("unavailable")
+                else f"rejected, last by check {checks[-1]}"
+                if checks
+                else "?"
+            ] += 1
+    return {
+        "families": table,
+        "llm_vs_held_out_policy_within_4": {
+            "llm_only": test.a_only,
+            "policy_only": test.b_only,
+            "both": test.both,
+            "neither": test.neither,
+            "p_exact_mcnemar": test.p,
+            "episodes": len(episodes),
+            "seed_level": by_seed,  # 5 development seeds: the smallest possible p is 2/2^5
+        },
+        "llm_failures": dict(failures),
+        "llm_tokens": sum(r["llm"].get("tokens", 0) for r in rows),
+        "llm_requests": sum(r["llm"].get("calls", 0) for r in rows),
+        "llm_seconds_median": round(st.median(r["llm"]["ms"] for r in rows) / 1000, 1) if rows else None,
+    }
+
+
 def markdown(res: dict[str, Any]) -> str:
     out = ["# Review tables", ""]
     out += ["## Validator on naturally occurring errors (arms without validation)", ""]
@@ -346,6 +411,28 @@ def markdown(res: dict[str, Any]) -> str:
                     f"| {arm} | {d['episodes']} | {d['episodes_asking']} | {d['requests']} | {d['admitted_repairs']} | "
                     f"{d['tokens']} | {d['tokens_per_admitted_repair']} | {d['latency_s_per_request']} |"
                 )
+    lo = res.get("lofo_llm") or {}
+    if lo:
+        out += ["", "## Unseen families: the same gaps, policy against LLM", ""]
+        out += [
+            "| Held-out family | Gaps | Policy, family seen | Policy, held out | held out, within 4 | "
+            "held out, first | Search | LLM, within 4 | LLM, first | Held-out policy, then LLM |",
+            "|---|---|---|---|---|---|---|---|---|---|",
+        ]
+        for fam, d in lo["families"].items():
+            out.append(
+                f"| {fam} | {d['gaps']} | {d['policy_seen']} | {d['policy_held_out']} | "
+                f"{d['policy_held_out_within_4']} | {d['policy_held_out_first']} | {d['search']} | "
+                f"{d['llm_within_4']} | {d['llm_first']} | {d['held_out_then_llm']} |"
+            )
+        m = lo["llm_vs_held_out_policy_within_4"]
+        out += [
+            "",
+            f"Within four proposals: LLM only {m['llm_only']}, held-out policy only {m['policy_only']}, both "
+            f"{m['both']}, neither {m['neither']} (exact McNemar p = {m['p_exact_mcnemar']:.2g}). LLM failures: "
+            f"{lo['llm_failures']}. {lo['llm_requests']} requests, {lo['llm_tokens']} tokens, median "
+            f"{lo['llm_seconds_median']} s per gap.",
+        ]
     rep = res.get("repeats") or {}
     if rep:
         out += ["", f"## Fresh repeats of {rep['arm']} on T5 and T6 ({rep['banks']} banks)", ""]
@@ -382,6 +469,7 @@ def main() -> None:
         default=["runs/v33_review/test", *(f"runs/v33_review/repeat_{k}" for k in (1, 2, 3))],
         help="fresh runs of the primary LLM arm, each with its own answer store",
     )
+    ap.add_argument("--lofo", default="runs/v33_review/lofo_llm/rows.jsonl")
     args = ap.parse_args()
     arms: dict[str, list[dict[str, Any]]] = {}
     for d in args.runs:
@@ -394,6 +482,7 @@ def main() -> None:
         "failures": {a: failures(arms, a) for a in args.fail_arms if a in arms},
         "cost": cost(arms),
         "repeats": repeats(args.repeat_dirs),
+        "lofo_llm": lofo_llm(Path(args.lofo)),
     }
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
