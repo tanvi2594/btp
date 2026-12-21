@@ -20,7 +20,7 @@ The final test used 199 disrupted morning banks that the system had never seen (
 - **Repeatability.** 96 episodes run a second time gave exactly the same trace every time.
 - **Unseen kinds of disruption.** Trained without a given kind, the policy fixed 37 of 49 practice gaps instead of 48. Almost all the loss was on the aircraft-defect and missing-aircraft cases, which is where the language model is needed.
 
-**What did not work, or not fully.** In one bank (T5 seed 26) the validator refused a correct repair, a false alarm that cost 9 flights; it is reported, not fixed after the test. Letting flights leave late rescued 4 banks, too few to be sure it helps. Joint repair of several aircraft and replanning as the last step changed nothing in these banks. The second model (Qwen3.8-27B on Groq's free tier) covered only part of the test seeds before its daily allowance ran out.
+**What did not work, or not fully.** In one bank (T5 seed 26) the validator refused a correct repair, a false alarm that cost 9 flights; it is reported, not fixed after the test. Letting flights leave late rescued 4 banks, too few to be sure it helps. Joint repair of several aircraft and replanning as the last step changed nothing in these banks. The second model (Qwen3.8-27B on Groq's free tier) ran only the arms with retrieval; it gave the same result, 38 of 39 banks.
 
 ## 1. In plain terms
 

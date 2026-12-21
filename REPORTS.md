@@ -541,7 +541,7 @@ The first two made every arm look worse, the third only the arms that repair loc
 
 | Item | Change |
 |---|---|
-| 1, 2, 6 | One open-weight model, qwen4-35b-a3b at one service, in all four main arms on every test seed of T5 and T6: with and without retrieval, without validation, and as a ChatHTN-style baseline (A66, A67). A second model, qwen3.8-27b on Groq's free tier, repeats the arms as far as its daily allowance went (A62). Answers are stored and replayed |
+| 1, 2, 6 | One open-weight model, qwen4-35b-a3b at one service, in all four main arms on every test seed of T5 and T6: with and without retrieval, without validation, and as a ChatHTN-style baseline (A66, A67). A second model, qwen3.8-27b on Groq's free tier, repeats the two arms with retrieval, with and without validation, on every test seed (A62). Answers are stored and replayed |
 | 3 | Wider remedies after the ladder has failed: a late flight instead of a stopped bank, then full replanning |
 | 11 | A repair that breaks another aircraft's plan replans that aircraft with it (up to six); repaired steps are interleaved with the others' work; a joint rung replans interacting aircraft in three orders when all else is refused |
 | 4 | A deadline-aware scheduler (TOBT-ordered, just in time) and CP-SAT with an eighth of its work limit |
@@ -606,7 +606,7 @@ L10 (20 episodes) has no admissible repair and must stop. The transferred policy
 - **A false refusal (A68).** In T5 seed 26 check 10 refused the correct MEL repair because the planner cannot plan baggage loading with loaders already standing at the aircraft; the unvalidated arms executed it and completed the bank. Disclosed, not fixed after the test.
 - **Learned methods** repaired 206 of the complete system's 216 method gaps; the policy and the LLM are needed only for kinds of gap not seen in training.
 - **Validation (item 2).** The trained policy completes 192 banks unchecked against 194 checked; 11 of its 49 unchecked repairs would have been refused. Every one of the untrained policy's 82 unchecked repairs would have been refused, and all its 39 banks stop either way. No unchecked repair contained a step that breaks a rule (none refused at check 5).
-- **Live LLM (item 1).** qwen4-35b-a3b (one model, one service, every test seed of T5 and T6) completes 38 of 39 banks with retrieval and 38 without; retrieval cuts the time per call from 32.5 s to 8.2 s (2,081 against 425 tokens written). Unchecked it completes 39 of 39: its one refused repair is the T5 seed 26 repair above. qwen3.8-27b on Groq completed 27 of the 28 banks its free allowance covered.
+- **Live LLM (item 1).** qwen4-35b-a3b (one model, one service, every test seed of T5 and T6) completes 38 of 39 banks with retrieval and 38 without; retrieval cuts the time per call from 32.5 s to 8.2 s (2,081 against 425 tokens written). Unchecked it completes 39 of 39: its one refused repair is the T5 seed 26 repair above. qwen3.8-27b on Groq's free tier, on every test seed as well, completes 38 of 39 with retrieval and 39 of 39 unchecked (one repair that would have been refused, the same T5 seed 26 repair).
 - **ChatHTN-style baseline (item 6).** Same model: 35 of 39 banks. In 2 T6 banks it waived the deferred autoland item on the record and dispatched; only check 7 of the full validator would have refused that. Its first repair changes a median of 48% of the remaining plan, against 5% for the ladder's local repair. Two cases where it stopped without asking the model were fixed in the baseline's favour (A67).
 - **Other planners (item 5).** Our A* and GBFS planned no bank within five minutes, not even one aircraft; Fast Downward (LAMA, GBFS with h_FF) planned 4 of 5 one-aircraft banks and ran out of its 3 GB grounding every two-aircraft bank. PANDA given our methods made totally ordered planned every bank, the full one in a median of 12 s against 0.5 s for our planner: the methods make the bank plannable. At the 49 development gaps the goal-count searches repaired 13-14 (bounded search 38, the trained policy 48); Fast Downward's grounding of the whole bank did not finish within 30 s at any gap.
 - **Unseen families.** Trained without its family, the policy repairs 37 of 49 development gaps against 48; 10 of the 11 lost gaps are T5 and T6, whose repairs occur in no other family.
@@ -660,7 +660,7 @@ Paired comparisons (exact McNemar for banks, Wilcoxon for flights, Holm-adjusted
 
 ### Results: live language models (items 1, 2, 6)
 
-T5 and T6 only, the families whose gaps reach the last rung. The main model, qwen4-35b-a3b, ran every test seed; qwen3.8-27b on Groq's free tier only as many as its daily allowance covered.
+T5 and T6 only, the families whose gaps reach the last rung. Both models ran every test seed; qwen3.8-27b on Groq's free tier ran only the arms with retrieval.
 
 | Arm | Banks completed | Symbolic ladder, same banks | Learned policy, same banks | Flights out in time | LLM calls | Invalid repairs executed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -668,8 +668,8 @@ T5 and T6 only, the families whose gaps reach the last rung. The main model, qwe
 | qwen4-35b-a3b without retrieval | 38/39 (97%) | 0/39 (0%) | 38/39 (97%) | 414/436 (95%) | 50 | 0 |
 | qwen4-35b-a3b with retrieval, no validation | 39/39 (100%) | 0/39 (0%) | 38/39 (97%) | 423/436 (97%) | 39 | 1 |
 | ChatHTN-style baseline (qwen4-35b-a3b) | 35/39 (90%) | 0/39 (0%) | 38/39 (97%) | 412/436 (94%) | 65 | 0 |
-| qwen3.8-27b with retrieval | 27/28 (96%) | 0/28 (0%) | 27/28 (96%) | 304/323 (94%) | 35 | 0 |
-| qwen3.8-27b with retrieval, no validation | 18/18 (100%) | 0/18 (0%) | 17/18 (94%) | 204/212 (96%) | 18 | 1 |
+| qwen3.8-27b with retrieval | 38/39 (97%) | 0/39 (0%) | 38/39 (97%) | 414/436 (95%) | 46 | 0 |
+| qwen3.8-27b with retrieval, no validation | 39/39 (100%) | 0/39 (0%) | 38/39 (97%) | 423/436 (97%) | 39 | 1 |
 | Untrained policy | 0/39 (0%) | 0/39 (0%) | 38/39 (97%) | 3/436 (1%) | - | 0 |
 | Untrained policy, no validation | 0/39 (0%) | 0/39 (0%) | 38/39 (97%) | 3/436 (1%) | - | 82 |
 
