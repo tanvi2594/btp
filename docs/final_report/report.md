@@ -135,7 +135,7 @@ The final phase followed the milestone plan written at its start (`PLAN.md`), re
 | v3.2 | RL-1 trained without the tested family (unseen families) | done | 276 |
 | v4 | Warehouse repair families W1-W4 on the unchanged core | done | 282 |
 | v3.3 | Sixteen requested improvements (Section 3.16); test campaign | done | 365 |
-| Revision | Technical review: exact cache, manifests, seed-level statistics, revised check 10, timers, combined disruptions, scaling, the LLM on held-out families; reproduction and new runs (Sections 3.16, 4.13) | done; the LLM on all ten families with both models, the ChatHTN-style baseline in part (rate limits) | 384 |
+| Revision | Technical review: exact cache, manifests, seed-level statistics, revised check 10, timers, combined disruptions, scaling, the LLM on held-out families; reproduction and new runs (Sections 3.16, 4.13) | done; the LLM on all ten families with both models, the ChatHTN-style baseline in part (rate limits) | 386 |
 | M7 | Full apron (C11-C25, T11-T19) | planned (Section 5.3) | - |
 | ML | Laboratory rebuilt on the new core | first layer done in v3.3 (L1-L10); full model planned | - |
 | M10, M11 (rest) | RL-2 shielded dispatch, historical replay | planned (Section 5.3) | - |
@@ -208,7 +208,7 @@ The task network ({fig:tasknet}) refines `operate_bank` into stand allocation, c
 
 The CP-SAT scheduler [@ortools] turns a partial-order plan into a schedule: interval variables with median durations, precedence edges with lags, release times (in-block times, TSAT windows, CTOT slots, thunderstorm alerts), lexicographic penalties for missed off-block deadlines, weighted lateness against TOBT, and unit spans with candidate vehicles and travel times on the apron road graph. Stand edges keep the C7 buffer between successive aircraft on a stand. Schedules are left-shifted to what an as-early-as-possible dispatcher will do. A dynamic-controllability check for simple temporal networks with uncertainty [@morris2001; @morris2014] verifies schedules against duration uncertainty at their 5% and 95% quantiles.
 
-The SimPy engine [@simpy] owns the true state; the planner's belief learns effects and hidden values only through events (in-block times at landing, no-shows at gate close, the fuel uplift at the end of fuelling, bag counts at loading). Every action is checked against the truth, with all rules including the timing ones, when it starts. A timing deviation beyond the tolerance triggers a CP-SAT reschedule with started steps and units fixed, never a proposer. Unit faults are scripted per family or drawn from MTBF values, and scripted events (a thunderstorm alert, a stand still occupied) change the world at given times.
+The SimPy engine [@simpy] owns the true state; the planner's belief learns effects and hidden values only through events (in-block times at landing, no-shows at gate close, the fuel uplift at the end of fuelling, bag counts at loading). Every action is checked against the truth, with all rules including the timing ones, when it starts. A timing deviation beyond the tolerance triggers a CP-SAT reschedule with started steps and units fixed, never a proposer. Unit faults are scripted per family or drawn from MTBF values, and scripted events (a thunderstorm alert, a stand still occupied) change the world at given times. The solver's settings are listed in {tab:r_cpsat} (Section 4.13.12).
 
 ## The Repair Loop
 
@@ -244,7 +244,7 @@ Each family scripts one disruption on one target aircraft of a generated bank, c
 
 ## The LLM Interface
 
-The LLM proposer talks to any OpenAI-compatible endpoint through the Python standard library. The configured endpoint is Groq, serving the open-weight models `openai/gpt-oss-120b` and `openai/gpt-oss-20b` [@gptoss] and `qwen/qwen3.8-27b` [@qwen3]; a local vLLM or Ollama server works through the same `base_url`. Requests use temperature 0.2, JSON mode and, for the gpt-oss models, medium reasoning effort. The API key is read from an environment variable or a git-ignored file and never written to logs, reports or archives.
+The LLM proposer talks to any OpenAI-compatible endpoint through the Python standard library. The configured endpoint is Groq, serving the open-weight models `openai/gpt-oss-120b` and `openai/gpt-oss-20b` [@gptoss] and `qwen/qwen3.8-27b` [@qwen3]; a local vLLM or Ollama server works through the same `base_url`. Requests use temperature 0.2, JSON mode and, for the gpt-oss models, medium reasoning effort. The gpt-oss runs belong to the earlier milestones; version 3.3 and the technical revision use qwen4-35b-a3b through NVIDIA's API catalog as the main model and qwen3.8-27b on Groq as the second ({tab:r_llmmodels}, Section 4.13.12). The API key is read from an environment variable or a git-ignored file and never written to logs, reports or archives.
 
 The prompt contains only the gap's local context: the task and its goal; why the encoded methods failed and which symbolic rungs were tried (from the certificate); the relevant facts of that aircraft (other aircraft excluded); the objects that may be named; up to 20 permitted actions with their preconditions, effects and guarding rules; the completed work that must not be undone; and the reasons earlier proposals were rejected. With retrieval switched on it also contains the most relevant procedures and the most similar past cases (Section 3.10). Its size depends on the gap, not on the plan (about 3,500 tokens). The answer is a JSON object with the task identifier, one to four actions and a one-sentence rationale.
 
@@ -372,7 +372,7 @@ A detailed technical review of version 3.3 (commit 39ac987) rated seven of the s
 
 **Runs.** The whole CPU campaign was run again from the frozen commit as a reproduction. The new runs were: the main model's five arms on T1-T10, three fresh repeats of its arm with retrieval, the held-out-family comparison with the LLM, and, when the main model's provider stopped answering, the second model's arms on the eight families it had not run. On twenty fresh seeds (40-59) they were the main arms and the revised check 10 against the unchanged system, together with combined disruptions on the same seeds, a scaling grid and the corrected sensitivity level. The provider's rate limit cut the main model's run on all families short (Section 4.13).
 
-**Verification.** The revised test suite has 384 passing tests, all without network access. They include regression tests for the exact cache, missing data, coverage, manifests, seed-level inference, the false refusal of T5 seed 26 (which the revised check 10 completes), the timers, the combined families, the scaled aprons and the review tables. These tests establish targeted software behaviour. The evidence for the method is in the runs of Section 4.13.
+**Verification.** The revised test suite has 386 passing tests, all without network access. They include regression tests for the exact cache, missing data, coverage, manifests, seed-level inference, the false refusal of T5 seed 26 (which the revised check 10 completes), the timers, the combined families, the scaled aprons and the review tables. These tests establish targeted software behaviour. The evidence for the method is in the runs of Section 4.13.
 
 ## Experimental Protocol
 
@@ -420,7 +420,7 @@ The milestone results of the earlier drafts (the M4 gate, the live LLM run, the 
 3. **A repaired aircraft could only go before or after everything else in the plan.** When three aircraft use one stand in turn and the middle one needs a repair, neither place works and every repair was refused. The steps are now interleaved when both simple orders fail (A61).
 4. **The no-validation ablation did more than leave out validation.** It also kept the repaired aircraft's old remaining steps, which the validated arm replans, so even a correct unchecked repair usually ended in a stop. Both arms now place repairs the same way (A64).
 
-The first two made every arm look worse, the third only the arms that repair locally, and the fourth made validation look better than it is. The earlier numbers are kept for the record in `REPORTS.md`; none is used in this chapter.
+The first two made every arm look worse, the third only the arms that repair locally, and the fourth made validation look better than it is. The M8 table also counted completions "on feasible instances": the disrupted banks of the 16 seeds whose undisturbed bank (T0) completed, 160 of the 200. Because of the first defect, four undisturbed banks (seeds 22, 28, 30 and 34) had stopped, so a few disrupted banks of those seeds completed although their undisturbed bank had not, and the total exceeded the count on feasible instances (88 against 86 for the symbolic ladder). With the defect removed all 20 undisturbed banks complete, and the column is not needed. The earlier numbers are kept for the record in `REPORTS.md`; none is used in this chapter.
 
 ## Validated local repair against static execution and full replanning
 
@@ -858,6 +858,110 @@ Every part of every episode is now timed ({tab:r_costparts}); the timers are rec
 | T9 | 40 | 0.8 | 2.7 | 58.3 | 7.2 | 7.2 | 9.0 |
 | T10 | 25 | 0.9 | 1.3 | 44.5 | 2.1 | 2.1 | 2.1 |
 
+### Questions from the review of the paper draft
+
+A review of the paper draft prepared from the earlier results (22 December 2026) asked ten questions. The draft still reports the M8 campaign, whose numbers Section 4.2 replaces; its questions are answered here for the final results. Two of them called for new experiments (A79): full replanning that may ask the system's own proposer, and the validator with fewer checks. Both were added after the test results were known. They change no setting, nothing in them was tuned on the test seeds, and their p-values are not adjusted for the other comparisons of this chapter.
+
+**The scheduler's settings.** Every arm, and every scheduler of Section 4.9, uses OR-Tools CP-SAT 9.15.6755 with one worker and random seed 0, so that a solve repeats exactly ({tab:r_cpsat}). The objective is lexicographic: first the total overrun of the off-block deadlines, then the off-block lateness against TOBT with weight 1. The M8 campaign, whose scheduler comparison the draft reports, limited each solve to 5.0 deterministic seconds with a wall-clock cap of 120 s and no starting point. Version 3.3 starts each solve from the better of two greedy schedules and stops it after 2.0 deterministic seconds with no wall-clock cap; on 20 development banks this was as good as 5.0 seconds without the start, and only a deterministic limit lets a run repeat exactly. "An eighth of the limit" in {tab:r_sched} is 0.25 deterministic seconds.
+
+!table r_cpsat | CP-SAT settings of the M8 campaign and of version 3.3 and the revision.
+| Setting | M8 campaign | Version 3.3 and the revision |
+| --- | --- | --- |
+| Solver | OR-Tools CP-SAT 9.15.6755 | same |
+| Workers, random seed | 1, 0 | same |
+| Limit per solve | 5.0 deterministic seconds; wall-clock cap 120 s | 2.0 deterministic seconds; no wall-clock cap |
+| Starting point | none | the better of two greedy schedules |
+| Objective | deadline overrun first, then lateness against TOBT (weight 1) | same |
+| Horizon | 48 hours | same |
+| Reduced-limit arm | - | 0.25 deterministic seconds ("an eighth of the limit") |
+
+**Which policy, trained how.** The M8 campaign used the policy trained by SFT and then GRPO; the unseen-family test of version 3.2 used SFT policies; version 3.3 and the revision use the SFT policy everywhere, chosen on the development seeds by the rule of Section 4.6. {tab:r_rlsettings} gives the architecture, data and settings. The policy reads the same gap context as the LLM's prompt (Section 3.9), but as role-abstracted features rather than text, and its output is a repair of one to four ground actions, built one action at a time.
+
+!table r_rlsettings | RL-1: architecture, data, reward and training settings (code: `src/nshtn/rl`).
+| Part | Setting |
+| --- | --- |
+| Policy | log-linear, π(o ∣ s, prefix) = softmax(w · φ(o)); 2²⁰ = 1,048,576 weights, features hashed with CRC32 |
+| Features | role-abstracted: action schema alone and with the task, step, previous action, the gap's rules and the goal's predicates; change in unmet goal literals; deleted protected or goal facts; each argument's role and the predicates that hold of it; no object names |
+| Options per step | ground actions applicable in the simulated state (from the closure and the prompt's 20 actions), plus STOP after the first action; at most four actions |
+| Output at the last rung | the greedy repair first, then distinct samples, four per attempt; every proposal faces all ten checks |
+| Data (training seeds 5-19) | 292 method gaps recorded, 162 used; 150 admitted repairs, 253 rejected repairs, 208 preference pairs |
+| Reward | 1 if admitted; otherwise 0.5 · (j − 1)/10, with j the first failed check |
+| SFT | 8 epochs, Adam, learning rate 0.05, L2 penalty 10⁻⁴ |
+| DPO | 6 epochs, β = 0.5, learning rate 0.02, the SFT policy as reference |
+| GRPO | 2 epochs of 120 live episodes (156 gaps each); groups of 8 or 16 at temperature 1 or 2; clip 0.2; proximal penalty 10⁻³ to the reference; learning rate 0.02 |
+| Selection (development seeds 0-4, 49 gaps) | most first proposals admitted, then most gaps within eight proposals, then the cheaper training: SFT (41 and 48) |
+| Evaluation | test seeds 20-39 and fresh seeds 40-59, used for nothing else |
+| Unseen families | one SFT policy per family, trained on the other families' recorded gaps with the same settings |
+
+**Which LLMs.** {tab:r_llmmodels} lists every model behind a reported LLM result. The draft's Section 4.5 reports the earlier runs: gpt-oss-120b on T1-T5 and gpt-oss-20b on T6-T10 (8 December), and qwen3.8-27b with and without retrieval on ten gaps of T5 and T6 (9 December) and with all retrieval stores on the complete system (13 December). All of them were later replaced by the runs of version 3.3 and the revision, which use qwen4-35b-a3b as the main model and qwen3.8-27b as the second.
+
+!table r_llmmodels | The LLMs behind the reported results. All requests: temperature 0.2, JSON mode, the prompt of Section 3.9; every answer is stored with its exact request, so the runs replay without the network.
+| Model (open weights) | Service | Used for | Dates (2026) | Answer budget; reasoning |
+| --- | --- | --- | --- | --- |
+| openai/gpt-oss-120b | Groq | earlier live run, T1-T5 (replaced) | 8 December | 3,000 tokens; effort medium |
+| openai/gpt-oss-20b | Groq | earlier live run, T6-T10 (replaced) | 8 December | 3,000 tokens; effort medium |
+| qwen/qwen3.8-27b | Groq | earlier retrieval tests (replaced); second model in version 3.3 (T5, T6) and in the revision (all families) | 9-13 December; 20-22 December | 3,000 tokens; effort medium in the request |
+| qwen/qwen4-35b-a3b | NVIDIA API catalog | main model in version 3.3 (T5, T6) and in the revision (all families, ChatHTN-style baseline, repeats, unseen families) | 20-22 December | 8,000 tokens; the service's default (it refuses the effort field) |
+
+**What full replanning is.** At a failure, full replanning lets the work under way finish, runs the HTN planner again on the whole bank from the current state with the encoded library, and replaces every step not yet started with the new plan (Section 3.13). It uses no proposer, no learned methods and no search, because it is the classical answer to a failure, and it is the baseline of H1 and H3. It loses wherever the library has no method for the new situation: it completes T2, whose answer is an encoded alternative, T8, whose disruption the schedule absorbs, and 3 banks of T10, and nothing else. Whether it would do better with the system's proposer is the first new experiment below.
+
+**Results by family.** {tab:r_families} gives the banks completed by family for the main arms, the main LLM and the ChatHTN-style baseline. The complete system fails five banks: three refuelling banks (T3 seeds 21 and 33, T9 seed 33) where every dispenser and bowser is attached to other aircraft, T7 seed 34 where the TSAT falls after the off-block deadline, and T5 seed 26, where check 10 refused a correct repair (Sections 4.13.2 and 4.13.9). In the first four, the exhaustive reference and full replanning fail as well. The ChatHTN-style baseline replans the whole bank after each answer, and that replanning fails in two situations. In T3 and T9 no plan can start from the interrupted refuelling, because the library's methods require that no refuelling be in progress, so it completes none of these banks; in T7 the new plan keeps a crew that would exceed its duty limit, and it completes 7 of 17.
+
+!table r_families | Disrupted banks completed by family (seeds 20-39). For an arm that did not run every bank, completed/run.
+| Family | Banks | Static | Full replanning | Symbolic ladder | Library search | Policy, no validation | **Complete system** | Exhaustive reference | LLM (qwen4-35b-a3b) | ChatHTN-style |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| T1 | 20 | 0 | 0 | 20 | 20 | 20 | 20 | 20 | 20 | 18/18 |
+| T2 | 20 | 0 | 20 | 20 | 20 | 20 | 20 | 20 | 20 | 20 |
+| T3 | 20 | 0 | 0 | 18 | 18 | 17 | 18 | 18 | 18 | 0/17 |
+| T4 | 20 | 0 | 0 | 20 | 20 | 20 | 20 | 20 | 20 | 17/17 |
+| T5 | 20 | 0 | 0 | 0 | 19 | 20 | 19 | 19 | 19 | 17/17 |
+| T6 | 19 | 0 | 0 | 0 | 0 | 19 | 19 | 19 | 19 | 14/16 |
+| T7 | 20 | 0 | 0 | 19 | 19 | 19 | 19 | 19 | 19 | 7/17 |
+| T8 | 20 | 20 | 20 | 20 | 20 | 20 | 20 | 20 | 20 | 20 |
+| T9 | 20 | 0 | 0 | 19 | 19 | 17 | 19 | 19 | 19 | 0/16 |
+| T10 | 20 | 3 | 3 | 20 | 20 | 20 | 20 | 20 | 20 | 17/17 |
+| **All** | 199 | 23 | 43 | 156 | 175 | 192 | 194 | 194 | 194 | 130/175 |
+
+### Full replanning that can ask the proposer
+
+Full replanning in the main comparison uses only the library. Could it do as well as local repair if it had the system's proposer? The ChatHTN-style baseline already answers this for the LLM: it replans the bank and asks the model whenever a task cannot be refined, checking each answer with checks 1-6 (Section 4.13.4). Two new arms (A79) give full replanning the learned policy instead, on all 199 test banks: each fill is checked by checks 1-6, as in ChatHTN, or by all ten checks ({tab:r_replanrl}).
+
+With the policy, full replanning completes 127 banks instead of 43, and 66% of the flights leave in time instead of 26%. Local repair with the same policy completes 194 and is ahead on every seed (33.7 points; exact sign-flip p = 1.9 × 10⁻⁶, the smallest value 20 seeds allow). It also changes far less of the remaining plan (a median of 7% against 57%) and calls the proposer a quarter as often (105 calls against 421). The limit is the replanning, not the proposer: the policy and the LLM do about equally well inside it (127 of 199 against 130 of 175). Full replanning must plan the whole bank again from the state as it is. In T3 and T9 a refuelling is under way on a failed unit, and in T4 a jammed loader blocks the hold door; the library's methods cannot start a plan from these states, and no fill changes that (none of the 60 banks completes). Local repair handles the same states by repairing only the affected task.
+
+With all ten checks, replanning with the policy completes fewer banks (111). Check 10 judges a fill against the remaining plan, and in full replanning that plan is about to be replaced; it refused stairs repairs in T1 and stand repairs in T10 that, admitted by checks 1-6, led to completed banks. Checks 1-6 also admitted fills that check 10 refuses in T9 and T7, and those 12 banks stopped. Inside full replanning, therefore, checks 1-6 are the better gate, as ChatHTN chose, and check 10 belongs to local repair. Full replanning with a proposer is the stronger baseline, and it still falls short of local repair in completion and by far in plan stability.
+
+!table r_replanrl | Full replanning with and without a proposer, against local repair with the same policy (test seeds 20-39). Plan change: median share of the remaining plan changed by the first repair, over the banks that had one. Difference: completion against local repair with the policy, in points, with a bootstrap interval over the seeds and an exact sign-flip p over the seeds (not adjusted). The ChatHTN-style baseline ran 175 banks.
+| Arm | Banks completed | Flights in time | Proposer calls | Plan changed by the first repair (median) | Difference to local repair with the policy (points; 95% CI; p) |
+| --- | --- | --- | --- | --- | --- |
+| Full replanning, library only | 43/199 | 571/2236 (26%) | 0 | 61% (20 banks) | -75.9 (-78.4 to -73.1); p = 1.9 × 10⁻⁶ |
+| Full replanning + learned policy (checks 1-6) | 127/199 | 1475/2236 (66%) | 421 | 57% (124 banks) | -33.7 (-37.2 to -30.2); p = 1.9 × 10⁻⁶ |
+| Full replanning + learned policy (all ten checks) | 111/199 | 1307/2236 (58%) | 426 | 55% (97 banks) | -41.7 (-44.5 to -38.9); p = 1.9 × 10⁻⁶ |
+| Full replanning + LLM (checks 1-6; ChatHTN-style) | 130/175 | 1497/1981 (76%) | 354 | 57% (125 banks) | -22.9 (-27.1 to -18.1); p = 3.1 × 10⁻⁵ |
+| Local repair: ladder + learned policy (all ten checks) | 194/199 | 2131/2236 (95%) | 105 | 7% (172 banks) | - |
+| **Complete system** | 194/199 | 2131/2236 (95%) | 67 | 7% (172 banks) | +0.0 (+0.0 to +0.0); p = 1 |
+
+### The validator with fewer checks
+
+Does the validator need ten checks? Checks 1-6 are those of ChatHTN's verifier, checks 7 and 8 add protected work and deadlines, and checks 9 and 10 add procedures and the rest of the plan. Two new pairs of arms (A79) put the same proposer behind a gate of checks 1-6 or 1-8: the learned policy on all ten families, and an untrained policy on T5 and T6, the families whose gaps reach the last rung. Every repair the smaller gate admits is also judged by all ten checks, and that verdict is recorded but not used ({tab:r_checks}, {fig:checks}). A repair counts as harmful if executing it led to a failure, as in Section 4.13.3.
+
+For the trained policy the number of checks hardly changes completion: 192 banks with the format gate, 195 with checks 1-6, 193 with checks 1-8 and 194 with all ten, and no difference is significant. The differences sit on three banks. Both smaller gates complete T5 seed 26, because there check 10 refuses the correct repair (the false refusal that the revised check 10 removes, Section 4.13.2). With checks 1-8, T9 seeds 28 and 30 are lost: a bowser repair that check 10 refuses was admitted, and the bank stopped, while with all ten checks the system found another repair.
+
+For the untrained policy, checks 1-6 complete four banks that all ten checks do not (T5 seeds 22, 28, 29 and 32), and 11% of the flights leave in time instead of 1%. All four were completed by waiving the open MEL item, which dispatches the aircraft with its defect unresolved instead of deferring it under the MEL. Execution does not notice this, so by outcome these four repairs count as harmless; only check 7 refuses them. They are unsafe completions, not gains. Checks 1-8 stop the waivers but still let through 36 repairs that check 10 refuses, and every one of them led to a failure. Checks 7 and 10 therefore do the safety work for a weak proposer, while for a trained one the extra checks change at most a few banks either way: the validator's value is safety, not completion (H2).
+
+!table r_checks | The same proposer behind a gate of checks 1-4 (format only), 1-6, 1-8 or all ten (test seeds 20-39). Passed: repairs the gate admitted that all ten checks refuse; in brackets, those whose execution led to a failure. Difference: completion against all ten checks, in points, with a bootstrap interval over the seeds and an exact sign-flip p over the seeds (not adjusted).
+| Proposer | Checks applied | Banks completed | Flights in time | Passed the gate, refused by all ten (harmful) | Refused by (check: count) | Difference to all ten (points; 95% CI; p) |
+| --- | --- | --- | --- | --- | --- | --- |
+| Untrained policy (T5, T6) | Format only (1-4) | 0/39 | 3/436 (1%) | 82 (82) | 6: 59, 10: 23 | +0.0 (+0.0 to +0.0); p = 1 |
+| Untrained policy (T5, T6) | Checks 1-6 | 4/39 | 47/436 (11%) | 42 (38) | 7: 7, 10: 35 | +10.3 (+2.5 to +20.0); p = 0.125 |
+| Untrained policy (T5, T6) | Checks 1-8 | 0/39 | 3/436 (1%) | 36 (36) | 10: 36 | +0.0 (+0.0 to +0.0); p = 1 |
+| Untrained policy (T5, T6) | All ten | 0/39 | 3/436 (1%) | - | - | - |
+| Learned policy (T1-T10) | Format only (1-4) | 192/199 | 2123/2236 (95%) | 11 (9) | 6: 9, 8: 1, 10: 1 | -1.0 (-3.5 to +1.0); p = 0.750 |
+| Learned policy (T1-T10) | Checks 1-6 | 195/199 | 2140/2236 (96%) | 6 (1) | 8: 4, 10: 2 | +0.5 (+0.0 to +1.5); p = 1 |
+| Learned policy (T1-T10) | Checks 1-8 | 193/199 | 2134/2236 (95%) | 4 (3) | 10: 4 | -0.5 (-2.0 to +1.0); p = 1 |
+| Learned policy (T1-T10) | All ten | 194/199 | 2131/2236 (95%) | - | - | - |
+
+!fig checks | Banks completed with a gate of checks 1-4, 1-6, 1-8 or all ten, and the repairs each gate let through that all ten checks refuse. The untrained policy's four banks with checks 1-6 were completed by waiving an open defect.
+
 ## Status of the Hypotheses
 
 {tab:hypstatus} states, for each hypothesis, what the final results support.
@@ -866,8 +970,8 @@ Every part of every episode is now timed ({tab:r_costparts}); the timers are rec
 | ID | Evidence | Status |
 |---|---|---|
 | H1 | 199 paired banks: the complete system completes 194, static execution 23 and full replanning 43; flights out in time 95% against 16% and 26%; every seed favours the system (Holm p = 1.9 × 10⁻⁵ over seeds). Repeated on 20 fresh seeds: 196 of 199 banks and 97% of flights, against 21 and 39 banks (Sections 4.3, 4.13) | supported |
-| H2 | No admitted repair broke a rule, and 590 of 590 trap repairs were refused. Without validation the trained policy completes 192 banks against 194, and 11 of its 49 unchecked repairs would have been refused; all 82 of an untrained policy's would have been. The LLM's one unchecked repair that would have been refused was correct (the false refusal in T5 seed 26). Labelled by what executing them did, the proposers' own errors were refused with no false acceptance on the test and fresh seeds; the only false refusals were at check 10, and the revised check removes them. Every trap was refused under CP-SAT; under the greedy schedulers, which do not enforce deadlines, one trap passed check 8 (Sections 4.4, 4.5, 4.13) | supported for safety; validation adds little completion for a good proposer |
-| H3 | First structural repair, 20 paired episodes (all T2): a median of 11% of the remaining steps changed, against 60% for full replanning (Wilcoxon p = 1.9 × 10⁻⁶); the ChatHTN-style baseline 48% against 5% (Sections 4.3, 4.5) | supported |
+| H2 | No admitted repair broke a rule, and 590 of 590 trap repairs were refused. Without validation the trained policy completes 192 banks against 194, and 11 of its 49 unchecked repairs would have been refused; all 82 of an untrained policy's would have been. The LLM's one unchecked repair that would have been refused was correct (the false refusal in T5 seed 26). Labelled by what executing them did, the proposers' own errors were refused with no false acceptance on the test and fresh seeds; the only false refusals were at check 10, and the revised check removes them. Every trap was refused under CP-SAT; under the greedy schedulers, which do not enforce deadlines, one trap passed check 8. Behind checks 1-6 only, an untrained policy completed four banks by waiving an open defect, which only check 7 refuses; for the trained policy, 6, 8 or 10 checks gave 195, 193 and 194 banks (Sections 4.4, 4.5, 4.13) | supported for safety; validation adds little completion for a good proposer |
+| H3 | First structural repair, 20 paired episodes (all T2): a median of 11% of the remaining steps changed, against 60% for full replanning (Wilcoxon p = 1.9 × 10⁻⁶); the ChatHTN-style baseline 48% against 5%; full replanning that asks the learned policy changed 57% against 7% on all families and completed 127 banks against 194 (Sections 4.3, 4.5, 4.13) | supported |
 | H4 | Learned methods filled 206 of 216 gaps; with them the complete system made 67 proposer calls instead of 105, with the same 194 banks completed (Section 4.6) | supported |
 | H5 | The symbolic rungs left 43 of 218 gaps (20%) open. There the LLM with retrieval completed 38 of 39 banks; search over the whole library on the last rung completed 175 banks against 194 for the complete system (Holm p = 2.7 × 10⁻⁵ over seeds). On all ten families the LLM with retrieval was needed at only 47 of 199 banks with the main model and 47 of 199 with the second, and completed 194 of 199 and 194 of 199 (Sections 4.3, 4.5, 4.13) | supported |
 | H6 | Ranking procedures by distance to the goal showed a covering procedure at every training gap (68% before), on the gaps it was chosen on. Live, the LLM completed 38 of 39 banks with and without retrieval; retrieval cut refused proposals from 12 to 8 and the time per call from 32.5 s to 8.2 s (Section 4.5) | supported for cost, not for completion |

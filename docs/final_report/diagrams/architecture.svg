@@ -49,7 +49,7 @@
   <!-- last rung -->
   <rect class="neu" x="150" y="286" width="510" height="48" rx="6"/>
   <text class="t b" x="405" y="303" text-anchor="middle">Last rung: proposer</text>
-  <text class="s" x="405" y="318" text-anchor="middle">LLM (Groq: gpt-oss-120b / 20b, qwen3.8-27b) with RAG-1/2/3 · RL-1 policy · reference oracle</text>
+  <text class="s" x="405" y="318" text-anchor="middle">LLM (qwen4-35b-a3b, qwen3.8-27b) with RAG-1/2/3 · RL-1 policy · reference oracle</text>
   <text class="s" x="405" y="329" text-anchor="middle">1 to 4 actions, JSON; every candidate from every rung goes to the validator</text>
   <!-- stores -->
   <rect class="sto" x="10" y="232" width="120" height="58" rx="6"/>

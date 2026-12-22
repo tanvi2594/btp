@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 500" width="680" height="500" font-family="Segoe UI, Arial, sans-serif" font-size="11">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#52514e"/>
+    </marker>
+  </defs>
+  <style>
+    .sym { fill: #e8f1fc; stroke: #2a78d6; stroke-width: 1.2; }
+    .neu { fill: #fdeee6; stroke: #eb6834; stroke-width: 1.2; }
+    .val { fill: #e3f5ec; stroke: #1baf7a; stroke-width: 1.4; }
+    .sto { fill: #f3f3f1; stroke: #898781; stroke-width: 1; stroke-dasharray: 3 2; }
+    .t { fill: #0b0b0b; }
+    .s { fill: #52514e; font-size: 9.5px; }
+    .b { font-weight: bold; }
+    line, path.l { stroke: #52514e; stroke-width: 1.2; fill: none; }
+  </style>
+  <!-- row 1 -->
+  <rect class="sto" x="210" y="8" width="260" height="38" rx="6"/>
+  <text class="t b" x="340" y="24" text-anchor="middle">Bank instance</text>
+  <text class="s" x="340" y="38" text-anchor="middle">seeded generator, every number in YAML</text>
+  <line x1="340" y1="46" x2="340" y2="64" marker-end="url(#a)"/>
+  <!-- row 2 -->
+  <rect class="sym" x="20" y="66" width="190" height="46" rx="6"/>
+  <text class="t b" x="115" y="85" text-anchor="middle">HTN planner</text>
+  <text class="s" x="115" y="100" text-anchor="middle">partial-order plan, gap diagnosis</text>
+  <rect class="sym" x="245" y="66" width="190" height="46" rx="6"/>
+  <text class="t b" x="340" y="85" text-anchor="middle">CP-SAT scheduler</text>
+  <text class="s" x="340" y="100" text-anchor="middle">units, times, deadlines, A-CDM</text>
+  <rect class="sym" x="470" y="66" width="190" height="46" rx="6"/>
+  <text class="t b" x="565" y="85" text-anchor="middle">SimPy engine</text>
+  <text class="s" x="565" y="100" text-anchor="middle">truth vs belief, faults, events</text>
+  <line x1="210" y1="89" x2="243" y2="89" marker-end="url(#a)"/>
+  <line x1="435" y1="89" x2="468" y2="89" marker-end="url(#a)"/>
+  <line x1="565" y1="112" x2="565" y2="132" marker-end="url(#a)"/>
+  <!-- monitor -->
+  <rect class="sym" x="250" y="134" width="410" height="48" rx="6"/>
+  <text class="t b" x="455" y="152" text-anchor="middle">Monitor (pause on a problem)</text>
+  <text class="s" x="455" y="167" text-anchor="middle">timing deviation → reschedule only · failure or lookahead → re-refine the visit</text>
+  <text class="s" x="455" y="178" text-anchor="middle">with the library (encoded alternative) · otherwise locate the method gap</text>
+  <path class="l" d="M250,158 L115,158 L115,114" marker-end="url(#a)"/>
+  <text class="s" x="182" y="152" text-anchor="middle">reschedule</text>
+  <line x1="455" y1="182" x2="455" y2="202" marker-end="url(#a)"/>
+  <!-- ladder -->
+  <rect class="sym" x="150" y="204" width="510" height="60" rx="6"/>
+  <text class="t b" x="405" y="221" text-anchor="middle">Repair ladder for the gap task</text>
+  <text class="s" x="405" y="237" text-anchor="middle">1 planner · 2 learned methods · 3 reschedule (if only temporal) · 4 bounded search over C(t)</text>
+  <text class="s" x="405" y="252" text-anchor="middle">all four failed → certificate → last rung (4 attempts × 3 levels) → else SAFE STOP with a report</text>
+  <line x1="405" y1="264" x2="405" y2="284" marker-end="url(#a)"/>
+  <!-- last rung -->
+  <rect class="neu" x="150" y="286" width="510" height="48" rx="6"/>
+  <text class="t b" x="405" y="303" text-anchor="middle">Last rung: proposer</text>
+  <text class="s" x="405" y="318" text-anchor="middle">LLM (qwen4-35b-a3b, qwen3.8-27b) with RAG-1/2/3 · RL-1 policy · reference oracle</text>
+  <text class="s" x="405" y="329" text-anchor="middle">1 to 4 actions, JSON; every candidate from every rung goes to the validator</text>
+  <!-- stores -->
+  <rect class="sto" x="10" y="232" width="120" height="58" rx="6"/>
+  <text class="t b" x="70" y="250" text-anchor="middle">Repair memory</text>
+  <text class="s" x="70" y="264" text-anchor="middle">admitted and rejected</text>
+  <text class="s" x="70" y="276" text-anchor="middle">cases (RAG-2)</text>
+  <rect class="sto" x="10" y="304" width="120" height="50" rx="6"/>
+  <text class="t b" x="70" y="322" text-anchor="middle">Procedure corpus</text>
+  <text class="s" x="70" y="336" text-anchor="middle">clauses (RAG-3)</text>
+  <line x1="130" y1="270" x2="148" y2="300" marker-end="url(#a)"/>
+  <line x1="130" y1="326" x2="148" y2="316" marker-end="url(#a)"/>
+  <line x1="405" y1="334" x2="405" y2="354" marker-end="url(#a)"/>
+  <!-- validator -->
+  <rect class="val" x="150" y="356" width="510" height="62" rx="6"/>
+  <text class="t b" x="405" y="373" text-anchor="middle">Validator: 10 ordered checks</text>
+  <text class="s" x="405" y="389" text-anchor="middle">1 format · 2 right task · 3 known actions · 4 rules in the gap state · 5 executable in order</text>
+  <text class="s" x="405" y="401" text-anchor="middle">6 task goal reached · 7 nothing completed undone · 8 schedule meets deadlines (CP-SAT)</text>
+  <text class="s" x="405" y="413" text-anchor="middle">9 every action covered by a procedure in force · 10 the rest of the plan still works</text>
+  <path class="l" d="M70,354 L70,388 L148,388" marker-end="url(#a)"/>
+  <text class="s" x="104" y="383" text-anchor="middle">check 9</text>
+  <!-- outcomes -->
+  <rect class="sym" x="430" y="440" width="230" height="46" rx="6"/>
+  <text class="t b" x="545" y="459" text-anchor="middle">Admitted: splice, reschedule,</text>
+  <text class="t b" x="545" y="474" text-anchor="middle">resume execution</text>
+  <rect class="neu" x="150" y="440" width="250" height="46" rx="6"/>
+  <text class="t b" x="275" y="459" text-anchor="middle">Compiler: admitted repair →</text>
+  <text class="s" x="275" y="474" text-anchor="middle">learned method (rung 2), case in memory</text>
+  <line x1="545" y1="418" x2="545" y2="438" marker-end="url(#a)"/>
+  <line x1="300" y1="418" x2="300" y2="438" marker-end="url(#a)"/>
+  <path class="l" d="M660,463 L672,463 L672,89 L662,89" marker-end="url(#a)"/>
+</svg>

@@ -1037,7 +1037,8 @@ class RepairController:
         rejected: list[int] = []
         site = _Site(self, owner, (), {step}, at_gap=state)
         replanned = site.replan_all()
-        while isinstance(replanned, Rejection) and hasattr(filler, "fill") and len(fills) < 4:
+        fill = getattr(filler, "fill", None)  # ChatHTNFiller, or any proposer wrapped by ProposerFiller
+        while isinstance(replanned, Rejection) and fill is not None and len(fills) < 4:
             gap = site.bank_gap(fills)
             if gap is None or gap.task is None:
                 break
@@ -1048,7 +1049,7 @@ class RepairController:
             for _ in range(ladder.attempts_per_level):
                 self.proposer_calls += 1
                 record["proposer_calls"] += 1
-                answers = filler.fill(ctx, gap, feedback)
+                answers = fill(ctx, gap, feedback)
                 if not answers:
                     break
                 verdict = verifier.validate(answers[0], ctx)

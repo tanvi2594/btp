@@ -779,6 +779,195 @@ def costparts(test: Path) -> Rows | None:
     return rows
 
 
+# --- the review of the paper draft (PLAN.md A79) -------------------------------------------------
+A79 = REVIEW / "review_a79"
+
+
+def _banks(path: Path) -> dict[tuple[str, int], dict[str, Any]]:
+    """The disrupted banks of a ledger that have an initial plan (T6 seed 34 has none, A65)."""
+    return {
+        (r["family"], r["seed"]): r
+        for r in _ledger(path)
+        if not (r.get("status") == "error" and "initial plan" in str(r.get("reason") or ""))
+    }
+
+
+def _done(r: dict[str, Any]) -> bool:
+    """analyse.py's rule: the bank completed with every scheduled flight off the stand."""
+    m = r.get("metrics") or {}
+    return (
+        r.get("status") == "completed" and m.get("departures") is not None and m.get("departed") == m.get("departures")
+    )
+
+
+def _flights(rs: list[dict[str, Any]]) -> str:
+    k = sum(int((r.get("metrics") or {}).get("departed_in_time") or 0) for r in rs)
+    n = sum(int((r.get("metrics") or {}).get("departures") or 0) for r in rs)
+    return f"{k}/{n} ({100 * k / max(1, n):.0f}%)"
+
+
+def _paired(a: dict[tuple[str, int], Any], b: dict[tuple[str, int], Any]) -> str:
+    """Completion difference a - b on the banks both arms ran: points, seed-level 95% interval
+    and exact sign-flip p over the seeds (A71)."""
+    from nshtn.analysis.stats import seed_paired_binary
+
+    keys = sorted(set(a) & set(b))
+    if not keys:
+        return "-"
+    d = seed_paired_binary([k[1] for k in keys], [_done(a[k]) for k in keys], [_done(b[k]) for k in keys])
+    if d["diff"] is None:
+        return "-"
+    low, high = (100 * x for x in d["ci"])
+    return f"{100 * d['diff']:+.1f} ({low:+.1f} to {high:+.1f}); p = {pval(d['p'])}"
+
+
+FAMILY_ARMS = [
+    ("static", "Static"),
+    ("replan", "Full replanning"),
+    ("v3_none", "Symbolic ladder"),
+    ("search", "Library search"),
+    ("rl_naive", "Policy, no validation"),
+    ("v3", "**Complete system**"),
+    ("oracle", "Exhaustive reference"),
+    ("llm_rag", "LLM (qwen4-35b-a3b)"),
+    ("chathtn", "ChatHTN-style"),
+]
+
+
+def families(test: Path) -> Rows | None:
+    """Banks completed by family and arm, LLM arms included (review of the paper draft, item 7)."""
+    arms = {a: _banks(REVIEW / "final" / f"{a}.jsonl") for a, _ in FAMILY_ARMS}
+    if not arms["v3"]:
+        return None
+    rows = [["Family", "Banks", *[label for _, label in FAMILY_ARMS]]]
+    fams = [f"T{i}" for i in range(1, 11)]
+    for fam in [*fams, "All"]:
+        keys = [k for k in arms["v3"] if fam in ("All", k[0])]
+        cells = []
+        for a, _ in FAMILY_ARMS:
+            mine = [arms[a][k] for k in keys if k in arms[a]]
+            k = sum(_done(r) for r in mine)
+            cells.append(str(k) if len(mine) == len(keys) else f"{k}/{len(mine)}")
+        rows.append(["**All**" if fam == "All" else fam, str(len(keys)), *cells])
+    return rows
+
+
+def checks(test: Path) -> Rows | None:
+    """The same proposers behind a gate of 1-4 (format), 1-6, 1-8 or all ten checks (A79)."""
+    from review_tables import harmful
+
+    groups = [
+        (
+            "Untrained policy (T5, T6)",
+            [
+                ("Format only (1-4)", REVIEW / "final" / "uniform_naive.jsonl"),
+                ("Checks 1-6", A79 / "uniform_c6.jsonl"),
+                ("Checks 1-8", A79 / "uniform_c8.jsonl"),
+                ("All ten", REVIEW / "final" / "uniform.jsonl"),
+            ],
+        ),
+        (
+            "Learned policy (T1-T10)",
+            [
+                ("Format only (1-4)", REVIEW / "final" / "rl_naive.jsonl"),
+                ("Checks 1-6", A79 / "rl_c6.jsonl"),
+                ("Checks 1-8", A79 / "rl_c8.jsonl"),
+                ("All ten", REVIEW / "final" / "v3_rl.jsonl"),
+            ],
+        ),
+    ]
+    if not (A79 / "rl_c6.jsonl").exists():
+        return None
+    rows = [
+        [
+            "Proposer",
+            "Checks applied",
+            "Banks completed",
+            "Flights in time",
+            "Passed the gate, refused by all ten (harmful)",
+            "Refused by (check: count)",
+            "Difference to all ten (points; 95% CI; p)",
+        ]
+    ]
+    for who, arms in groups:
+        full = _banks(arms[-1][1])
+        for gate, path in arms:
+            banks = _banks(path)
+            if not banks:
+                continue
+            rs = list(banks.values())
+            bad = harm = 0
+            by: dict[int, int] = {}
+            for r in rs:
+                for i, x in enumerate(r.get("repairs", [])):
+                    if x.get("gated") and x.get("shadow") is not None:
+                        bad += 1
+                        harm += harmful(r, i)
+                        by[int(x["shadow"])] = by.get(int(x["shadow"]), 0) + 1
+            rows.append(
+                [
+                    who,
+                    gate,
+                    f"{sum(_done(r) for r in rs)}/{len(rs)}",
+                    _flights(rs),
+                    "-" if path == arms[-1][1] else f"{bad} ({harm})",
+                    ", ".join(f"{c}: {n}" for c, n in sorted(by.items())) or "-",
+                    "-" if path == arms[-1][1] else _paired(banks, full),
+                ]
+            )
+    return rows
+
+
+def _first_churn(r: dict[str, Any]) -> float | None:
+    for x in r.get("repairs", []):
+        if x.get("outcome") != "deadline_waived" and x.get("churn") is not None and x.get("remaining"):
+            return 100 * float(x["churn"]) / float(x["remaining"])
+    return None
+
+
+def replanrl(test: Path) -> Rows | None:
+    """Full replanning that may ask a proposer where the library has no method (A79)."""
+    arms = [
+        ("replan", REVIEW / "final", "Full replanning, library only"),
+        ("replan_rl", A79, "Full replanning + learned policy (checks 1-6)"),
+        ("replan_rl_full", A79, "Full replanning + learned policy (all ten checks)"),
+        ("chathtn", REVIEW / "final", "Full replanning + LLM (checks 1-6; ChatHTN-style)"),
+        ("v3_rl", REVIEW / "final", "Local repair: ladder + learned policy (all ten checks)"),
+        ("v3", REVIEW / "final", "**Complete system**"),
+    ]
+    if not (A79 / "replan_rl.jsonl").exists():
+        return None
+    local = _banks(REVIEW / "final" / "v3_rl.jsonl")
+    rows = [
+        [
+            "Arm",
+            "Banks completed",
+            "Flights in time",
+            "Proposer calls",
+            "Plan changed by the first repair (median)",
+            "Difference to local repair with the policy (points; 95% CI; p)",
+        ]
+    ]
+    for arm, folder, label in arms:
+        banks = {k: r for k, r in _banks(folder / f"{arm}.jsonl").items() if k[0] != "T0"}
+        if not banks:
+            continue
+        rs = list(banks.values())
+        churn = sorted(c for c in (_first_churn(r) for r in rs) if c is not None)
+        calls = sum(int((r.get("metrics") or {}).get("proposer_calls") or 0) for r in rs)
+        rows.append(
+            [
+                label,
+                f"{sum(_done(r) for r in rs)}/{len(rs)}",
+                _flights(rs),
+                str(calls),
+                f"{churn[len(churn) // 2]:.0f}% ({len(churn)} banks)" if churn else "-",
+                "-" if arm == "v3_rl" else _paired(banks, local),
+            ]
+        )
+    return rows
+
+
 TABLES: dict[str, Callable[[Path], Rows | None]] = {
     "campaign": campaign,
     "tests": tests,
@@ -800,6 +989,9 @@ TABLES: dict[str, Callable[[Path], Rows | None]] = {
     "scaling": scaling,
     "combined": combined,
     "costparts": costparts,
+    "families": families,
+    "checks": checks,
+    "replanrl": replanrl,
 }
 
 

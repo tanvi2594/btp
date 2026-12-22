@@ -149,6 +149,13 @@ uv run python scripts/rl.py lofo_llm --workers 2 --out-dir runs/v33_review/lofo_
 for k in 1 2 3; do
   uv run python scripts/campaign.py llm --arms llm_rag --families T5 T6 --out runs/v33_review/repeat_$k
 done
+# the review of the paper draft (A79, post hoc, disclosed): the validator with checks 1-6 or 1-8,
+# and full replanning that asks RL-1 where the library has no method (checks 1-6 or all ten)
+uv run python scripts/campaign.py run --arms uniform_c6 uniform_c8 rl_c6 rl_c8 replan_rl replan_rl_full \
+  --out runs/v33_review/review_a79 --workers 10
+# their tables are r_checks and r_replanrl (paper_tables.py, below); the figures with plain labels
+# for the review of the draft go to docs/paper_review/figures (system Python with matplotlib)
+python scripts/review_figures.py
 ```
 
 Assembling and analysing (from the main checkout):
