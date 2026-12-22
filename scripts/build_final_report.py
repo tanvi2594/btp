@@ -9,7 +9,9 @@ Source: docs/final_report/report.md, a Markdown subset with these directives:
   !fig name | caption        docs/final_report/figures/name.svg, numbered Figure N.k
   !diagram name | caption    docs/final_report/diagrams/name.svg (hand-drawn), numbered Figure N.k
   !table name | caption      caption for the pipe table that follows, numbered Table N.k
-  {fig:name} {tab:name}      cross-references ("Figure 4.2")
+  !eq name | tex             a display equation (matplotlib mathtext), numbered (N.k);
+                             " \\ " starts a new line of the same equation
+  {fig:name} {tab:name}      cross-references ("Figure 4.2"); {eq:name} gives "(3.4)"
   [@key] / [@a; @b]          citations, numbered by first use (docs/final_report/references.yaml)
   !pagebreak
 
@@ -80,7 +82,50 @@ figure svg { max-width: 100%; height: auto; }
 .abbr td { border: none !important; padding: 1.5pt 10pt 1.5pt 0; }
 .refs p { text-align: left; padding-left: 26pt; text-indent: -26pt; font-size: 9.8pt; margin-bottom: 4pt; }
 .note { font-size: 9.5pt; color: #333; }
+.eq { display: flex; align-items: center; margin: 3pt 0 7pt 0; break-inside: avoid; }
+.eq .eqb { flex: 1; display: flex; flex-direction: column; align-items: center; }
+.eq .eqb svg { margin: 1pt 0; }
+.eq .eqn { width: 14mm; text-align: right; font-size: 10.5pt; }
 """
+
+_EQ_CACHE: dict[tuple[str, str], str] = {}
+
+
+def equation_svg(tex: str, uid: str) -> str:
+    """One line of a display equation as inline SVG: matplotlib's mathtext with STIX fonts,
+    glyphs drawn as paths (no font is needed to print). Ids get the prefix ``uid`` so that
+    many equations can share one page."""
+    key = (tex, uid)
+    if key not in _EQ_CACHE:
+        import io
+
+        import matplotlib
+        from matplotlib.backends.backend_svg import FigureCanvasSVG
+        from matplotlib.figure import Figure
+
+        with matplotlib.rc_context({"mathtext.fontset": "stix", "svg.fonttype": "path", "svg.hashsalt": uid}):
+            fig = Figure(figsize=(1, 1))
+            FigureCanvasSVG(fig)
+            # fractions at full size: mathtext's inline \frac shrinks both parts too far to read in print
+            fig.text(0, 0, "$" + re.sub(r"\\frac(?=\{)", r"\\dfrac", tex) + "$", fontsize=11.5)
+            buf = io.StringIO()
+            fig.savefig(
+                buf, format="svg", bbox_inches="tight", pad_inches=0.01, transparent=True, metadata={"Date": None}
+            )
+        svg = re.sub(r"<\?xml[^>]*\?>|<!DOCTYPE[^>]*>|<metadata>.*?</metadata>", "", buf.getvalue(), flags=re.S)
+        svg = re.sub(r'<g id="patch_1">.*?</g>', "", svg, flags=re.S)  # the empty figure background
+        # A <style> inside any inline SVG applies to the whole page (the diagrams set
+        # "path { stroke; fill: none }"), so every path states its own fill and stroke.
+        svg = re.sub(r'<path\b([^>]*?)style="([^"]*)"', r'<path\1style="\2; stroke: none"', svg)
+        svg = re.sub(r"<path\b(?![^>]*style=)", '<path style="fill: #111111; stroke: none"', svg)
+        svg = re.sub(r'id="([^"]+)"', lambda m: f'id="{uid}-{m.group(1)}"', svg)
+        svg = re.sub(r'(href="#|url\(#)([^")]+)', lambda m: f"{m.group(1)}{uid}-{m.group(2)}", svg)
+        _EQ_CACHE[key] = svg
+    return _EQ_CACHE[key]
+
+
+def equation_lines(tex: str) -> list[str]:
+    return [t.strip() for t in re.split(r"\s\\\\\s", tex) if t.strip()]
 
 
 class Doc:
@@ -93,6 +138,7 @@ class Doc:
         self.sub = 0
         self.fig = 0
         self.tab = 0
+        self.eq = 0
         self.figs: list[tuple[str, str, str]] = []  # (marker, number, caption)
         self.tabs: list[tuple[str, str, str]] = []
         self.toc: list[tuple[str, str, str, int]] = []  # (marker, number, title, level)
@@ -122,7 +168,7 @@ def inline(text: str, doc: Doc) -> str:
         return "[" + ", ".join(str(n) for n in sorted(nums)) + "]"
 
     text = re.sub(r"\[(@[^\]]+)\]", cite, text)
-    text = re.sub(r"\{(fig|tab):([\w-]+)\}", lambda m: doc.labels.get(f"{m.group(1)}:{m.group(2)}", "??"), text)
+    text = re.sub(r"\{(fig|tab|eq):([\w-]+)\}", lambda m: doc.labels.get(f"{m.group(1)}:{m.group(2)}", "??"), text)
     text = re.sub(r"`([^`]+)`", r"<code>\1</code>", text)
     text = re.sub(r"\*\*([^*]+)\*\*", r"<b>\1</b>", text)
     text = re.sub(r"(?<![\w*])\*([^*\s][^*]*)\*(?![\w*])", r"<i>\1</i>", text)
@@ -206,7 +252,7 @@ def render(src: str, doc: Doc) -> str:
                     appendix_mode = True
                     doc.chapter = APPENDIX_START - 1
                 doc.chapter += 1
-                doc.section = doc.sub = doc.fig = doc.tab = 0
+                doc.section = doc.sub = doc.fig = doc.tab = doc.eq = 0
                 label = f"Appendix {_chap(doc.chapter)}" if appendix_mode else f"Chapter {doc.chapter}"
                 out.append(
                     f'<section class="chapter"><h1><span class="mark">{m}</span><span class="label">{label}</span>{inline(title, doc)}</h1></section>'
@@ -253,6 +299,15 @@ def render(src: str, doc: Doc) -> str:
             flush()
             name, caption = (x.strip() for x in s[len("!table ") :].split("|", 1))
             pending_table_caption = caption
+            i += 1
+            continue
+        if s.startswith("!eq "):
+            flush()
+            name, tex = (x.strip() for x in s[len("!eq ") :].split("|", 1))
+            doc.eq += 1
+            num = f"{_chap(doc.chapter)}.{doc.eq}"
+            svgs = "".join(equation_svg(t, f"eq-{name}-{k}") for k, t in enumerate(equation_lines(tex)))
+            out.append(f'<div class="eq"><div class="eqb">{svgs}</div><div class="eqn">({num})</div></div>')
             i += 1
             continue
         if s.startswith("|"):
@@ -349,7 +404,7 @@ def generated_table(kind: str, doc: Doc) -> str:
 
 
 def _prescan_with_appendix(lines: list[str], pre: Doc) -> None:
-    ch = fig = tab = 0
+    ch = fig = tab = eq = 0
     appendix = False
     for line in lines:
         s = line.strip()
@@ -357,7 +412,11 @@ def _prescan_with_appendix(lines: list[str], pre: Doc) -> None:
             if s.startswith("#A ") and not appendix:
                 appendix = True
                 ch = APPENDIX_START - 1
-            ch, fig, tab = ch + 1, 0, 0
+            ch, fig, tab, eq = ch + 1, 0, 0, 0
+        m = re.match(r"!eq ([\w-]+) \|", s)
+        if m:
+            eq += 1
+            pre.labels[f"eq:{m.group(1)}"] = f"({_num(ch, eq)})"
         m = re.match(r"!(fig|diagram) ([\w-]+) \|", s)
         if m:
             fig += 1

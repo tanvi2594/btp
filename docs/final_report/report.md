@@ -76,7 +76,7 @@ It is divided into the nine hypotheses of {tab:hypotheses}, five core ones and f
 
 ## Structure of the Report
 
-Chapter 2 reviews the literature, extended with retrieval and with learning from verifier feedback. Chapter 3 describes the methodology: the work plan, the architecture, the earlier versions, the apron domain, scheduling and simulation, the repair loop, the validator, the families, the LLM interface, retrieval, the compiler, RL-1, the baselines and statistics of v3.1, the unseen-family test of v3.2, the second domain of v4, and the experimental protocol. Chapter 3 ends with the changes of version 3.3, the technical revision that followed, and the protocol of the final test. Chapter 4 reports the final results: the test campaign against static execution and full replanning, what validation prevents, the live LLM and a ChatHTN-style baseline, what learned methods and the policy take over, unseen families, the comparisons with other planners and schedulers, the laboratory, the warehouse and transfer between domains, the sensitivity to assumed values, the cost, and the results of the technical revision; it then assesses the hypotheses. Chapter 5 concludes, states the limitations and sets out the remaining work as a roadmap of next versions. The appendices list the design decisions, the versions and the commands that reproduce every number, the declaration, and the end-term report.
+Chapter 2 reviews the literature, extended with retrieval and with learning from verifier feedback. Chapter 3 describes the methodology: the work plan, the architecture, the earlier versions, the apron domain, scheduling and simulation, the repair loop, the validator, the families, the LLM interface, retrieval, the compiler, RL-1, the baselines and statistics of v3.1, the unseen-family test of v3.2, the second domain of v4, and the experimental protocol. Chapter 3 ends with the changes of version 3.3, the technical revision that followed and the protocol of the final test, and closes with the mathematical formulation of the system and the analysis: every formula, as the code computes it. Chapter 4 reports the final results: the test campaign against static execution and full replanning, what validation prevents, the live LLM and a ChatHTN-style baseline, what learned methods and the policy take over, unseen families, the comparisons with other planners and schedulers, the laboratory, the warehouse and transfer between domains, the sensitivity to assumed values, the cost, and the results of the technical revision; it then assesses the hypotheses. Chapter 5 concludes, states the limitations and sets out the remaining work as a roadmap of next versions. The appendices list the design decisions, the versions and the commands that reproduce every number, the declaration, and the end-term report.
 
 # Literature Review
 
@@ -404,6 +404,192 @@ The 20 test seeds are the units of inference. A seed fixes the bank, and its ten
 | Unseen families with the LLM (revision) | train 5-19, test 0-4 | the 8 families with gaps | held-out policy, search, LLM without the family in memory | H7 |
 | Combined disruptions (revision) | 40-59 | C1-C4 | complete system, revised check 10, without joint repair, full replanning, static | robustness |
 | Scaling (revision) | 40-42 | T3, D2-D4 | revised complete system; 5-25 rotations, 5-20 stands, resources ×0.5-×2 | scale |
+
+## Mathematical Formulation
+
+This section collects every formula the system and the analysis use, written as the code computes it. Each group names the module that implements it, and the constants are those of the final runs. The repair is written y = (a₁, …, aₖ), to keep ρ for the probability ratio of GRPO.
+
+### States, actions and the checks
+
+A state s is a set of ground atoms, together with the numeric fluents that the rules read (times, fuel, passengers). An action a has a precondition pre(a), a set of literals, and add and delete lists add(a) and del(a). Applying it removes the deleted atoms and then adds the added ones (`core/actions.py`), so an atom in both lists ends up true:
+
+!eq apply | \gamma(s,a) = \left(s \setminus \mathrm{del}(a)\right) \cup \mathrm{add}(a), \qquad \mathrm{defined\ only\ if}\ s \models \mathrm{pre}(a)
+
+A repair of the gap task t, whose goal is Gₜ, starts in the predicted state s₀ and has one to four actions (kₘₐₓ = 4). Checks 5 and 6 require every action to apply in turn and the goal to hold at the end:
+
+!eq run | s_i = \gamma(s_{i-1}, a_i), \quad i = 1, \ldots, k, \qquad s_k \models G_t
+
+Check 7 refuses a repair that deletes a protected atom that held when its action started. Prot is the set of atoms of the protected predicates: completed work, released records, signed documents and commitments (`repair/validator.py`):
+
+!eq protect | \mathrm{del}(a_i) \cap \mathrm{Prot} \cap s_{i-1} = \emptyset, \qquad i = 1, \ldots, k
+
+Check 8 schedules the plan with the repair in place (Equations {eq:dur} to {eq:obj}), requires no deadline to be missed and requires the timing network to be dynamically controllable ({eq:stnu}). Check 10 requires the rest of the bank's task network to refine from the state after the repair, with the repair fixed in place. The revised check 10 (A73) also keeps the unstarted steps of tasks already under way.
+
+!eq global | \sum_v O_v = 0\ \ \mathrm{and\ the\ STNU\ is\ dynamically\ controllable}\ \ (\mathrm{check\ 8}), \qquad \mathrm{Refine}(N_{\mathrm{rest}}, s_k) \neq \bot\ \ (\mathrm{check\ 10})
+
+### The relevance closure
+
+The candidate actions C(t) of a gap are found by regressing over predicate names, with their signs (`retrieval/relevance.py`). The start N₀ holds the predicates of the goal literals that do not hold in s₀ and those of the blocked preconditions B. Each round adds the actions that can make one of them true (or false), and then those actions' preconditions:
+
+!eq closure0 | N_0 = \{(p, \pm) : \ell \in G_t,\ \neg(s_0 \models \ell)\} \cup \{(p, \pm) : \ell \in B\}
+!eq closure | A_{d+1} = \{a : (p,+) \in N_d \wedge p \in \mathrm{add}(a)\ \ \mathrm{or}\ \ (p,-) \in N_d \wedge p \in \mathrm{del}(a)\} \\ N_{d+1} = N_d \cup \{(p, \pm) : \ell \in \mathrm{pre}(a),\ a \in A_{d+1}\}, \qquad C(t) = \bigcup_{d=1}^{4} A_d
+
+Here p is the predicate of the literal ℓ and ± its sign. The depth is 4 (`closure_depth`).
+
+### Scheduling (CP-SAT)
+
+Each plan step i has an integer start sᵢ and end eᵢ in seconds, with its median duration d̃ᵢ, a release time rᵢ and the precedence edges E of the partial order, with lags λᵢⱼ (`schedule/cpsat.py`):
+
+!eq dur | e_i = s_i + \tilde d_i, \qquad s_i \geq \max(t_{\mathrm{now}}, r_i), \qquad s_j \geq e_i + \lambda_{ij} \quad \forall (i, j) \in E
+
+A unit span σ is one unit's work at one aircraft, from its positioning step f(σ) to its release step l(σ). It takes exactly one of its compatible units, through one Boolean variable x for each pair of span and unit. Its first job must leave time to drive from where the unit stands, with road travel times τ:
+
+!eq assign | \sum_{u \in U_\sigma} x_{\sigma u} = 1, \qquad x_{\sigma u} \Rightarrow s_{f(\sigma)} \geq t_{\mathrm{now}} + \tau(\mathrm{loc}_0(u), \mathrm{loc}(\sigma))
+
+Two spans on the same unit never overlap, and the later one starts at least the travel time after the earlier one ends. With shortest-path travel times the pairwise form is exact:
+
+!eq disj | x_{\sigma u} \wedge x_{\sigma' u} \ \Rightarrow\ \left(s_{f(\sigma')} \geq e_{l(\sigma)} + \tau(\sigma, \sigma')\right) \ \vee\ \left(s_{f(\sigma)} \geq e_{l(\sigma')} + \tau(\sigma', \sigma)\right)
+
+The exclusions of rule C1 (no barred equipment at the aircraft while fuel flows) are pairs of windows W, W' that may not overlap, in either order:
+
+!eq excl | \left(s_{f(W')} \geq e_{l(W)}\right) \vee \left(s_{f(W)} \geq e_{l(W')}\right)
+
+For each departure v the pushback step's lateness against its target off-block time and its overrun of the off-block deadline Dᵥ = TOBTᵥ + 3600 s (rule C10) are:
+
+!eq late | L_v \geq s_{\mathrm{push}(v)} - \mathrm{TOBT}_v, \qquad O_v \geq s_{\mathrm{push}(v)} - D_v, \qquad L_v, O_v \geq 0
+
+The objective is lexicographic, built as one weighted sum. With n departures that have a target, the horizon H = 172,800 s and delay weight 1:
+
+!eq obj | \min\ \ M \sum_v O_v + S \sum_v L_v + \sum_v s_{\mathrm{push}(v)}, \qquad S = n + 1, \qquad M = S\,(n + 1)(H + 1) + 1
+
+M makes one second past any deadline cost more than any amount of lateness, and S makes lateness outweigh the tie-break on start times. Deadlines are soft so that a schedule always exists; its misses are what check 8 reports. The solver runs with one worker, seed 0 and 2.0 deterministic seconds, starting from the better of two greedy schedules ({tab:r_cpsat}).
+
+### Durations, disruptions and controllability
+
+The simulator draws every timed action's duration from a lognormal law around its median m (`core/actions.py`; σ = 0.25 unless an entry gives its own):
+
+!eq lognormal | d = m\, e^{\sigma Z}, \qquad Z \sim \mathcal{N}(0, 1)
+
+Passenger handling scales with the flight's passengers at the manufacturers' rate q, in passengers per minute (`domains/apron/domain.py`):
+
+!eq pax | m = m_{\mathrm{type}} + 60\, \frac{\mathrm{pax}}{q} \quad [\mathrm{s}]
+
+The generator draws each scheduled ground time from a lognormal law through the 10th, 50th and 90th percentiles of the EUROCONTROL distribution, never below the minimum turn (`domains/apron/generator.py`):
+
+!eq turn | T_{\mathrm{sched}} = \max\left(T_{\min},\ p_{50}\, e^{\sigma_T Z}\right), \qquad \sigma_T = \frac{\ln(p_{90} / p_{10})}{2\, z_{0.90}}, \qquad z_{0.90} = 1.2816
+
+Inbound delays, passenger no-shows and the random equipment failures of the families that use them follow (`domains/apron/simulation.py`, `sim/faults.py`):
+
+!eq inbound | \mathrm{AIBT} = \mathrm{SIBT} + \max(\delta_{\min}, X), \qquad X \sim \mathcal{N}(300\ \mathrm{s},\ (600\ \mathrm{s})^2), \qquad \delta_{\min} = -900\ \mathrm{s}
+!eq noshow | N_{\mathrm{noshow}} \sim \mathrm{Binomial}(\mathrm{pax},\ 0.035), \qquad T_{\mathrm{fail}} \sim \mathrm{Exp}(\mathrm{MTBF}),\ \ \mathrm{a\ fault\ if}\ T_{\mathrm{fail}} < d
+
+The scheduler plans with medians. For the controllability part of check 8, each duration is a contingent link between its 5% and 95% quantiles (`schedule/stnu.py`). The network has requirement edges between two time points and contingent links from an action's start to its end:
+
+!eq stnu | \ell_{uv} \leq t_v - t_u \leq h_{uv}, \qquad t_c - t_a \in \left[\,\lfloor m\, e^{\sigma z_{0.05}} \rfloor,\ \lceil m\, e^{\sigma z_{0.95}} \rceil\,\right]
+
+It is dynamically controllable if a dispatcher that sees only the durations already ended can always meet every requirement. Morris's O(N³) algorithm decides this [@morris2014].
+
+### Search and learned methods
+
+The bounded search of rung 4 and of the reference proposer expands nodes in lexicographic order of the unmet goal literals and the repair's length, for at most 5,000 nodes (20,000 for the reference) (`repair/search.py`):
+
+!eq search | \mathrm{key}(n) = \left(\ |\{\ell \in G_t : \neg(s_n \models \ell)\}|,\ \ |y_n|\ \right)
+
+A learned method lifts an admitted repair, and its precondition is the goal regressed through the repair (`core/regression.py`). For a positive goal literal, add and del play the roles below; for a negative one they swap:
+
+!eq regress | R(G, a) = \left(G \setminus \mathrm{add}(a)\right) \cup \mathrm{pre}(a), \qquad \mathrm{defined\ only\ if}\ \mathrm{del}(a) \cap G = \emptyset
+!eq methodpre | \mathrm{pre}(m_y) = R\left(\cdots R\left(R(G_t, a_k), a_{k-1}\right) \cdots, a_1\right)
+
+### Retrieval
+
+The tokens of the gap's description are scored against each document d (an action description, a case or a procedure clause) by BM25 [@robertson2009bm25] and by TF-IDF cosine (`retrieval/text.py`). Here f is the count of term t in document d, nₜ the number of documents that contain t, N the number of documents and |d| the length of d:
+
+!eq bm25 | \mathrm{BM25}(q, d) = \sum_{t \in q} \mathrm{idf}(t)\, \frac{f_{t,d}\,(k_1 + 1)}{f_{t,d} + k_1 \left(1 - b + b\, |d| / \overline{|d|}\right)}, \qquad \mathrm{idf}(t) = \ln\left(1 + \frac{N - n_t + 0.5}{n_t + 0.5}\right), \quad k_1 = 1.5,\ b = 0.75
+!eq tfidf | w_{t,d} = \left(1 + \ln f_{t,d}\right) \left(\ln \frac{1 + N}{1 + n_t} + 1\right), \qquad \cos(q, d) = \frac{\mathbf{w}_q \cdot \mathbf{w}_d}{\Vert \mathbf{w}_q \Vert\ \Vert \mathbf{w}_d \Vert}
+
+Rankings are fused by reciprocal rank [@cormack2009rrf], with ranks counted from 1. RAG-1 fuses the actions' order by distance to the goal with BM25 over their descriptions. RAG-3 fuses BM25, TF-IDF and the rank of each clause's best action:
+
+!eq rrf | \mathrm{RRF}(d) = \sum_{r} \frac{1}{60 + \mathrm{rank}_r(d)}
+
+RAG-2 compares gaps as graphs (`retrieval/graph.py`). Objects are labelled by role or type and facts by predicate; two rounds of Weisfeiler-Lehman relabelling [@shervashidze2011] are applied, and the histograms of all labels are compared:
+
+!eq wl | \ell^{(h)}(v) = \mathrm{hash}\left(\ell^{(h-1)}(v),\ \mathrm{sorted}\{(e, \ell^{(h-1)}(u)) : u \in \mathcal{N}(v)\}\right), \quad h = 1, 2
+!eq wlk | k_{\mathrm{WL}}(G, G') = \frac{\langle \phi(G), \phi(G') \rangle}{\Vert \phi(G) \Vert\ \Vert \phi(G') \Vert}, \qquad \mathrm{sim} = \alpha\, k_{\mathrm{WL}} + (1 - \alpha) \cos, \qquad \alpha = 0.5
+
+### RL-1
+
+Every option o at a step, either an applicable action or STOP, has a sparse feature vector. It counts the role-abstracted feature keys K(o) hashed into 2²⁰ positions with CRC32 (`rl/features.py`):
+
+!eq hash | \phi_j(o) = \#\{\kappa \in K(o) : \mathrm{CRC32}(\kappa)\ \mathrm{mod}\ 2^{20} = j\}
+
+The policy is a softmax over the options Oₖ at step k, at temperature T. STOP is not offered at the first step and is the only option after kₘₐₓ actions (`rl/policy.py`):
+
+!eq policy | \pi_w(o \mid s, y_{<k}) = \frac{\exp\left(w^{\top} \phi(o) / T\right)}{\sum_{o' \in O_k} \exp\left(w^{\top} \phi(o') / T\right)}, \qquad O_k \subseteq \mathrm{App}(s) \cup \{\mathrm{STOP}\}
+
+A repair's log-probability sums over its steps, including the final STOP, and its gradient has the closed form of a log-linear model:
+
+!eq logp | \log \pi_w(y) = \sum_{k=1}^{|y| + 1} \log \pi_w(o_k \mid s_{k-1}, y_{<k}), \qquad \nabla_w \log \pi_w(o) = \frac{1}{T} \left(\phi(o) - \mathbb{E}_{o' \sim \pi_w}\left[\phi(o')\right]\right)
+
+The reward comes from the validator: an admitted repair scores 1 (0.5 if the episode then fails), and a refused one scores more the further it got through the checks (`rl/train.py`):
+
+!eq reward | r(y) = 1\ \ \mathrm{if\ admitted}, \qquad r(y) = 0.5\, \frac{j - 1}{10}\ \ \mathrm{if\ first\ refused\ at\ check}\ j
+
+SFT maximises the likelihood of the admitted repairs D⁺ recorded on the training seeds, with an L2 penalty:
+
+!eq sft | \max_w\ \sum_{y \in \mathcal{D}^{+}} \log \pi_w(y) - \frac{\lambda}{2} \Vert w \Vert^2, \qquad \lambda = 10^{-4}
+
+DPO [@rafailov2023] prefers, at the same gap, an admitted repair y⁺ to a refused one y⁻, relative to the SFT policy π_ref:
+
+!eq dpo | \mathcal{L}_{\mathrm{DPO}} = -\sum_{(y^{+}, y^{-})} \log \sigma\left(\beta \left[\log \frac{\pi_w(y^{+})}{\pi_{\mathrm{ref}}(y^{+})} - \log \frac{\pi_w(y^{-})}{\pi_{\mathrm{ref}}(y^{-})}\right]\right), \qquad \beta = 0.5
+
+GRPO [@shao2024] samples a group of G repairs per gap, scores them with the live validator and normalises the rewards within the group. ρ is the ratio of the new to the sampling policy's probability of each step. Groups whose rewards are all equal give no gradient:
+
+!eq adv | \hat A_i = \frac{r_i - \bar r}{\mathrm{std}(r) + 10^{-6}}, \qquad \rho_{ik} = \frac{\pi_w(o_{ik} \mid \cdot)}{\pi_{\mathrm{old}}(o_{ik} \mid \cdot)}
+!eq grpo | J(w) = \sum_{\mathrm{groups}} \frac{1}{G} \sum_{i=1}^{G} \sum_{k} \min\left(\rho_{ik} \hat A_i,\ \mathrm{clip}(\rho_{ik}, 1 - \epsilon, 1 + \epsilon)\, \hat A_i\right) - \frac{\mu}{2} \Vert w - w_{\mathrm{ref}} \Vert^2, \qquad \epsilon = 0.2,\ \mu = 10^{-3}
+
+In place of the KL term, a proximal penalty to the reference weights is used. All three stages ascend their objective with Adam on the coordinates whose gradient is non-zero (β₁ = 0.9, β₂ = 0.999, η = 0.05 for SFT and 0.02 for DPO and GRPO):
+
+!eq adam | m_t = \beta_1 m_{t-1} + (1 - \beta_1) g_t, \quad v_t = \beta_2 v_{t-1} + (1 - \beta_2) g_t^2, \quad w_t = w_{t-1} + \eta\, \frac{m_t / (1 - \beta_1^t)}{\sqrt{v_t / (1 - \beta_2^t)} + 10^{-8}}
+
+The policy used in every result is the SFT policy ({tab:r_rlsettings}).
+
+### Measures
+
+An episode e completes when its bank finishes and every scheduled departure has pushed back. A flight is in time if it pushed back and was not failed at its off-block deadline. The off-block delay is measured from the target off-block time (`domains/apron/simulation.py`, `scripts/analyse.py`):
+
+!eq complete | c_e = \mathbf{1}\left[\mathrm{status}_e = \mathrm{completed}\ \wedge\ \mathrm{departed}_e = \mathrm{departures}_e\right]
+!eq intime | F_e = \#\{v : \mathrm{pushed\ back} \wedge \mathrm{not\ failed\ at}\ D_v\}, \qquad \delta^{\mathrm{off}}_v = t_{\mathrm{push}}(v) - \mathrm{TOBT}_v
+
+Plan churn compares how often each ground action occurs among the unstarted steps before and after a repair or a replan. The tables report the first structural repair's churn as a share of the remaining plan (`repair/controller.py`):
+
+!eq churn | \mathrm{churn} = \frac{\sum_a \left|\, m_{\mathrm{old}}(a) - m_{\mathrm{new}}(a)\, \right|}{\sum_a m_{\mathrm{old}}(a)}
+
+### Statistics
+
+A seed's ten families share one bank, so the seeds are the units of inference (`analysis/stats.py`, A71). For arms A and B, Dₛ sums a seed's paired differences in completion (or in flights in time), and nₛ counts what they are out of:
+
+!eq seeddiff | D_s = \sum_{f} \left(c^{A}_{sf} - c^{B}_{sf}\right), \qquad \hat\Delta = \frac{\sum_s D_s}{\sum_s n_s}
+
+The exact sign-flip test flips the sign of each seed's whole difference and counts every one of the 2ˢ assignments, by dynamic programming over the sums. With S = 20 seeds the smallest two-sided p-value is 2 · 2⁻²⁰:
+
+!eq signflip | p = 2^{-S}\ \#\left\{\varepsilon \in \{-1, 1\}^{S} : \left|\sum_s \varepsilon_s D_s\right| \geq \left|\sum_s D_s\right|\right\}, \qquad p_{\min} = 2 \cdot 2^{-20} = 1.9 \times 10^{-6}
+
+The 95% interval resamples whole seeds with replacement (10,000 draws, percentile method):
+
+!eq bootstrap | \hat\Delta^{*b} = \frac{\sum_{s \in S^{*b}} D_s}{\sum_{s \in S^{*b}} n_s}, \quad b = 1, \ldots, 10\,000, \qquad \mathrm{CI}_{95} = \left[\hat\Delta^{*}_{(2.5\%)},\ \hat\Delta^{*}_{(97.5\%)}\right]
+
+Holm's step-down adjustment [@holm1979] controls the family-wise error over the m comparisons of a table, with p-values sorted in increasing order. With ten comparisons the smallest adjusted value is 1.9 × 10⁻⁵:
+
+!eq holm | \tilde p_{(i)} = \max_{j \leq i}\ \min\left(1,\ (m - j + 1)\, p_{(j)}\right)
+
+Churn is compared with the Wilcoxon signed-rank test [@wilcoxon1945] on the paired differences dᵢ (zeros dropped, average ranks Rᵢ for ties). Its null distribution is exact up to 30 pairs, and the effect size is the rank-biserial correlation:
+
+!eq wilcoxon | W^{+} = \sum_{d_i > 0} R_i, \qquad W^{-} = \sum_{d_i < 0} R_i, \qquad r_{\mathrm{rb}} = \frac{W^{+} - W^{-}}{W^{+} + W^{-}}
+
+Where episodes are compared one by one (the gaps of the unseen-family test), the exact McNemar test [@mcnemar1947] uses the b and c discordant pairs. Proportions have Wilson score intervals [@wilson1927], with z = 1.96:
+
+!eq mcnemar | p = \min\left(1,\ 2 \sum_{i=0}^{\min(b, c)} \binom{b + c}{i}\, 2^{-(b + c)}\right)
+!eq wilson | \frac{\hat p + z^2 / (2n)}{1 + z^2 / n}\ \pm\ \frac{z}{1 + z^2 / n} \sqrt{\frac{\hat p (1 - \hat p)}{n} + \frac{z^2}{4 n^2}}
 
 # Results and Discussion
 
