@@ -51,7 +51,7 @@ def values(tests: int | None) -> dict[str, str]:
         "LLM_DONE": f"{done:,}",
         "CHAT_DONE": str(sum(1 for r in rows("chathtn") if "initial plan failed" not in (r.get("reason") or ""))),
     }
-    out |= second_model() | combined() | main_model() | v33_agreement() | natural_counts()
+    out |= second_model() | combined() | main_model() | v33_agreement() | natural_counts() | natural_details()
     if tests is not None:
         out["TESTS"] = str(tests)
     return out
@@ -83,8 +83,32 @@ def main_model() -> dict[str, str]:
     out["LLM_RUN"] = "all 200 slots" if min(run) >= 200 else f"{min(run)} to {max(run)} of the 200 slots"
     left = 1000 - sum(len(rows(a)) for a in (*FACTORIAL, "chathtn"))
     out["LLM_LEFT"] = f"{left:,}"
-    q_left = sum(max(0, 200 - len(rows(a))) for a in ("qwen_rag", "qwen_naive", "qwen_plain"))
-    out["Q_LEFT"] = f"{q_left} of 600"
+    q_arms = ("qwen_rag", "qwen_naive", "qwen_plain", "qwen_plain_naive")
+    q_left = sum(max(0, 200 - len(rows(a))) for a in q_arms)
+    out["Q_LEFT"] = f"{q_left} of 800"
+    rate = (
+        "The providers' rate limits (HTTP 429 for hours at a time from the main model's; 200,000 tokens a day per "
+        "account on Groq's free tier for the second model)"
+    )
+    if left <= 0 and q_left <= 0:
+        out["LLM_LIMIT_TITLE"] = "The LLM ran under rate limits."
+        out["LLM_LIMIT_BODY"] = (
+            f"{rate} spread the runs over two days, but every arm ran every bank, and an answer is replayed from the "
+            "exact answer store whenever it was asked. The second model's T5 and T6 banks with retrieval come from "
+            "the version 3.3 run."
+        )
+    else:
+        unrun = []
+        if left > 0:
+            unrun.append(f"{left:,} of the main model's 1,000 episodes")
+        if q_left > 0:
+            unrun.append(f"{q_left} of the second model's 800")
+        out["LLM_LIMIT_TITLE"] = "The LLM on all families is not complete in every arm."
+        out["LLM_LIMIT_BODY"] = (
+            f"{rate} left {' and '.join(unrun)} unrun at the time of this report, nearly all of them banks where "
+            "the model is asked. Comparisons use only the banks both arms ran. The second model's T5 and T6 banks with "
+            "retrieval come from the version 3.3 run."
+        )
     for arm, tag in (("llm_rag", "MA_RAG"), ("llm_plain", "MA_PLAIN"), ("chathtn", "CH")):
         if arm in arms:
             x = arms[arm]
@@ -134,17 +158,60 @@ def main_model() -> dict[str, str]:
             if holm < 0.05
             else "The difference sits in a few seeds, so it does not survive the adjustment."
         )
-    plain = arms.get("qwen_plain")
+    plain, neither = arms.get("qwen_plain"), arms.get("qwen_plain_naive")
+    whole = [x for x in (plain, neither) if x and x["completed"]["n"] >= 190]
+    out["Q_EXP_FAMILIES"] = "T1-T4, T7-T10 (T5, T6 from v3.3)" + ("; T1-T10 without retrieval" if whole else "")
+    out["Q_EXP_ARMS"] = (
+        "qwen3.8-27b: the four factorial arms (with retrieval, with and without validation; without retrieval, "
+        "with and without validation)"
+        if len(whole) == 2
+        else "qwen3.8-27b with retrieval, with and without validation; without retrieval as far as the allowance went"
+    )
     if plain and plain["completed"]["n"] >= 190:
         out["Q_PLAIN_SENTENCE"] = (
-            f"Without retrieval it completes {plain['completed']['k']} of {plain['completed']['n']} banks."
+            "Its arms without retrieval were run on all ten families. Without retrieval it completes "
+            f"{plain['completed']['k']} of {plain['completed']['n']} banks"
+            + (
+                f", and with neither retrieval nor validation {neither['completed']['k']} of "
+                f"{neither['completed']['n']}, executing {neither['executed_but_invalid']} repairs the validator "
+                "would have refused."
+                if neither and neither["completed"]["n"] >= 190
+                else "."
+            )
         )
+        qpairs = [
+            comps[k]
+            for k in ("qwen_rag vs qwen_plain", "qwen_rag vs qwen_naive", "qwen_plain vs qwen_plain_naive")
+            if k in comps
+        ]
+        if qpairs:
+            out["Q_PLAIN_SENTENCE"] += (
+                " As with the main model, retrieval and validation change the outcome of at most "
+                f"{max(c['only_a'] + c['only_b'] for c in qpairs)} banks in any of these comparisons "
+                "({tab:r_llmtests})."
+            )
     elif plain:
-        t56 = sum(1 for r in rows("qwen_plain") if r["family"] in ("T5", "T6") and r.get("status") != "error")
+
+        def t56(arm: str) -> int:
+            return sum(1 for r in rows(arm) if r["family"] in ("T5", "T6") and r.get("status") != "error")
+
         out["Q_PLAIN_SENTENCE"] = (
-            f"Without retrieval it has run {plain['completed']['n']} banks so far, only {t56} of them in T5 and T6, "
-            "where the model is asked; the rest were still waiting for the allowance, so that arm is not compared."
+            f"Without retrieval it has run {plain['completed']['n']} banks so far, {t56('qwen_plain')} of the 39 "
+            "in T5 and T6, where the model is asked; the rest were still waiting for the allowance, so that arm "
+            "is not compared."
         )
+        if neither and neither["completed"]["n"] >= 190:
+            out["Q_PLAIN_SENTENCE"] += (
+                f" With neither retrieval nor validation it has run {neither['completed']['n']} banks "
+                f"({t56('qwen_plain_naive')} of the 39 in T5 and T6) and completes {neither['completed']['k']}, "
+                f"executing {neither['executed_but_invalid']} repairs the validator would have refused."
+            )
+        if "qwen_rag vs qwen_naive" in comps:
+            c = comps["qwen_rag vs qwen_naive"]
+            out["Q_PLAIN_SENTENCE"] += (
+                f" With retrieval, validation changes the outcome of {c['only_a'] + c['only_b']} banks "
+                "({tab:r_llmtests})."
+            )
     return out
 
 
@@ -239,6 +306,98 @@ def natural_counts() -> dict[str, str]:
         "NAT_C7_CAP": words.get(c7, str(c7)),
         "NAT_C10": str(by.get("10", 0)),
     }
+
+
+WORDS = {0: "no", 1: "one", 2: "two", 3: "three", 4: "four", 5: "five", 6: "six", 7: "seven", 8: "eight", 9: "nine"}
+
+
+def natural_details() -> dict[str, str]:
+    """The LLMs' own refused repairs on the test seeds, from the arms without validation: the refuelling error,
+    the standby-crew calls of T7 seed 34, and the steps the lookahead caught ({tab:r_natural})."""
+    import sys
+
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import paper_tables
+
+    def refused(arm: str, word: str, shadow: str | None = None) -> dict[tuple, int]:
+        out: dict[tuple, int] = {}
+        for r in rows(arm):
+            n = sum(
+                1
+                for x in r.get("repairs", [])
+                if x.get("gated")
+                and x.get("shadow") is not None
+                and word in str(x.get("repair"))
+                and (shadow is None or str(x["shadow"]) == shadow)
+            )
+            if n:
+                out[(r["family"], r["seed"])] = n
+        return out
+
+    arms = {"main": ("llm_naive", "llm_plain_naive"), "second": ("qwen_naive", "qwen_plain_naive")}
+    out: dict[str, str] = {}
+    parts = []
+    for model, (with_rag, without) in arms.items():
+        a, b = len(refused(with_rag, "finish_fuelling", "5")), len(refused(without, "finish_fuelling", "5"))
+        text = f"{WORDS.get(a, a)} banks with retrieval"
+        if len(rows(without)) >= 190:
+            text += f" and in {WORDS.get(b, b)} without"
+        parts.append(("The main model made this error in " if model == "main" else "the second model in ") + text)
+    out["NAT_REFUEL"] = ", and ".join(parts).replace("one banks", "one bank") + "."
+    # T7 seed 34: arms that proposed the uncallable standby crew at least ten times; "in a row" when every
+    # refused repair of the bank was that call.
+    label = {
+        "llm_naive": ("the main model", "with"),
+        "llm_plain_naive": ("the main model", "without"),
+        "qwen_naive": ("the second model", "with"),
+        "qwen_plain_naive": ("the second model", "without"),
+    }
+    in_row, other = [], []
+    for pair in arms.values():
+        for arm in pair:
+            r = [x for x in rows(arm) if (x["family"], x["seed"]) == ("T7", 34)]
+            calls = refused(arm, "call_standby").get(("T7", 34), 0)
+            if not r or calls < 10:
+                continue
+            gated = sum(1 for x in r[0].get("repairs", []) if x.get("gated") and x.get("shadow") is not None)
+            (in_row if calls == gated else other).append((arm, calls, gated))
+
+    def who(group: list) -> str:
+        names = [label[a] for a, _, _ in group]
+        if len(names) == 1:
+            return f"{names[0][0]} {names[0][1]} retrieval"
+        if len({m for m, _ in names}) == 1:
+            return f"{names[0][0]}, with and without retrieval,"
+        if len(names) == 2 and len({w for _, w in names}) == 1:
+            return f"{names[0][0]} and {names[1][0]}, both {names[0][1]} retrieval,"
+        return ", ".join(f"{m} {w} retrieval" for m, w in names[:-1]) + f" and {names[-1][0]} {names[-1][1]} retrieval"
+
+    out["NAT_T7_WHO"] = who(in_row) if in_row else "no arm"
+    out["NAT_T7_CALLS"] = str(max(c for _, c, _ in in_row)) if in_row else "0"
+    out["NAT_T7_OTHER"] = "".join(
+        f", and {label[a][0]} {label[a][1]} retrieval {c} times among {g} refused repairs" for a, c, g in other
+    )
+    test = (paper_tables._tables() or {}).get("validator") or {}
+    fresh = (paper_tables.read(paper_tables.REVIEW / "tables_fresh" / "review_tables.json") or {}).get(
+        "validator"
+    ) or {}
+
+    def look(res: dict, *names: str) -> int:
+        return sum(res.get(n, {}).get("repair_steps_caught_by_lookahead", 0) for n in names)
+
+    bits = [
+        f"{look(test, 'uniform_naive')} steps of the untrained policy",
+        f"{look(test, *arms['main'])} of the main model",
+    ]
+    if look(test, *arms["second"]):
+        bits.append(f"{look(test, *arms['second'])} of the second model")
+    learned = look(fresh, "rl_naive")
+    out["NAT_LOOK"] = (
+        ", ".join(bits[:-1])
+        + f" and {bits[-1]} on the test seeds"
+        + (f", and {WORDS.get(learned, learned)} of the learned policy on the fresh seeds" if learned else "")
+    )
+    return out
 
 
 def second_model() -> dict[str, str]:

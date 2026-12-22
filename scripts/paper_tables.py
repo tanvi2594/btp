@@ -353,6 +353,8 @@ def llmall(test: Path) -> Rows | None:
         "llm_plain_naive": "qwen4-35b-a3b, neither retrieval nor validation",
         "qwen_rag": "qwen3.8-27b with retrieval (second model, Groq)",
         "qwen_naive": "qwen3.8-27b with retrieval, no validation",
+        "qwen_plain": "qwen3.8-27b without retrieval",
+        "qwen_plain_naive": "qwen3.8-27b, neither retrieval nor validation",
     }
     rows = [
         [
@@ -373,11 +375,13 @@ def llmall(test: Path) -> Rows | None:
         "qwen_rag",
         "qwen_naive",
         "qwen_plain",
+        "qwen_plain_naive",
     ):
         if a not in arms:
             continue
         x = arms[a]
-        if a.startswith("qwen") and (x["completed"]["n"] <= 40 or (a == "qwen_plain" and x["completed"]["n"] < 190)):
+        whole = a in ("qwen_plain", "qwen_plain_naive")  # run on all ten families by the revision
+        if a.startswith("qwen") and (x["completed"]["n"] <= 40 or (whole and x["completed"]["n"] < 190)):
             continue  # the second model on T5 and T6 only: its row is in the T5/T6 table
         ledger = {(r["family"], r["seed"]): r for r in _ledger(REVIEW / "final" / f"{a}.jsonl")}
         valid = [r for r in ledger.values() if r.get("status") in ("completed", "stopped")]
@@ -450,12 +454,12 @@ def llmtests(test: Path) -> Rows | None:
     fam = res["llm_all_families"]["arms"]
     second = {
         q
-        for q in ("qwen_rag", "qwen_naive", "qwen_plain")
-        if fam.get(q, {}).get("completed", {}).get("n", 0) > (190 if q == "qwen_plain" else 40)
+        for q in ("qwen_rag", "qwen_naive", "qwen_plain", "qwen_plain_naive")
+        if fam.get(q, {}).get("completed", {}).get("n", 0) > (190 if q in ("qwen_plain", "qwen_plain_naive") else 40)
     }
     for key, c in res["llm_all_families"]["comparisons"].items():
         a, b = key.split(" vs ")
-        if not {a, b} & (primary | second) or {a, b} & ({"qwen_rag", "qwen_naive", "qwen_plain", "uniform"} - second):
+        if not {a, b} & (primary | second) or {a, b} & ({"qwen_rag", "qwen_naive", "qwen_plain", "qwen_plain_naive", "uniform"} - second):
             continue  # second-model arms run on T5 and T6 only are in the T5/T6 table
         low, high = c.get("seed_ci_pp") or c["ci_pp"]
         pair = f"{names.get(a, a).replace('**', '')} / {names.get(b, b).replace('**', '')}"
@@ -523,6 +527,7 @@ def natural(test: Path) -> Rows | None:
         "llm_naive": "qwen4-35b-a3b",
         "llm_plain_naive": "qwen4-35b-a3b, no retrieval",
         "qwen_naive": "qwen3.8-27b",
+        "qwen_plain_naive": "qwen3.8-27b, no retrieval",
     }
     rows = [
         [

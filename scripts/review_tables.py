@@ -25,7 +25,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
 
-NAIVE = ["rl_naive", "rl_naive_fix", "uniform_naive", "uniform_naive_fix", "llm_naive", "llm_plain_naive", "qwen_naive"]
+NAIVE = ["rl_naive", "rl_naive_fix", "uniform_naive", "uniform_naive_fix", "llm_naive", "llm_plain_naive", "qwen_naive", "qwen_plain_naive"]
 COMPARE = ["oracle", "replan", "static", "rl_naive", "llm_rag", "v3_fix"]
 LLM_ARMS = ["llm_rag", "llm_plain", "llm_naive", "llm_plain_naive", "chathtn", "qwen_rag", "qwen_naive"]
 PARTS = [

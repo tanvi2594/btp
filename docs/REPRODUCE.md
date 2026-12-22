@@ -110,7 +110,12 @@ The revision ran these under rate limits as loops (scripts kept with the runs:
 that asks nothing new without the network, then the same command without it for the banks that
 need a new answer; a refused quota ends the pass and the loop waits. Rows that lost their
 connection are moved aside with `python -I runs/v33_review/set_aside_infra_errors.py <ledgers>`
-and run again by the next pass. The second model was run on the eight families it had not run:
+and run again by the next pass. On 22 December the remaining banks (the ChatHTN-style baseline and
+the second model's arms without retrieval) were run by `runs/v33_review/llm_rotate2.sh`, which
+gives each arm its own key and, when a key's daily quota is spent, moves on to the next key of a
+list kept outside the repository (keys of several accounts; the user states that Groq and NVIDIA
+permitted this). The script reads the keys from files and never prints them. The second model was
+run on the eight families it had not run:
 
 ```bash
 uv run --offline python scripts/campaign.py llm --arms qwen_rag --families T1 T2 T3 T4 T7 T8 T9 T10 \
