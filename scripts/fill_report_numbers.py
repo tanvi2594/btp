@@ -201,9 +201,13 @@ def main_model() -> dict[str, str]:
             "is not compared."
         )
         if neither and neither["completed"]["n"] >= 190:
+            ran = (
+                f"ran all {neither['completed']['n']} banks"
+                if neither["completed"]["n"] >= 199
+                else f"has run {neither['completed']['n']} banks ({t56('qwen_plain_naive')} of the 39 in T5 and T6)"
+            )
             out["Q_PLAIN_SENTENCE"] += (
-                f" With neither retrieval nor validation it has run {neither['completed']['n']} banks "
-                f"({t56('qwen_plain_naive')} of the 39 in T5 and T6) and completes {neither['completed']['k']}, "
+                f" With neither retrieval nor validation it {ran} and completes {neither['completed']['k']}, "
                 f"executing {neither['executed_but_invalid']} repairs the validator would have refused."
             )
         if "qwen_rag vs qwen_naive" in comps:
