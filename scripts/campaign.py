@@ -91,6 +91,34 @@ ARMS: dict[str, tuple[str, dict[str, Any], list[str], str]] = {
         FAMILIES,
         "rl_naive, its shadow verdicts from the revised check 10",
     ),
+    # review of the paper draft (PLAN.md A79): the validator with fewer checks, and full replanning
+    # with the system's own proposer; on the test seeds, disclosed as added after the results
+    "rl_c6": ("rl", {"weights": RL, "gate_checks": [1, 2, 3, 4, 5, 6]}, FAMILIES, "RL-1 checked by checks 1-6 only"),
+    "rl_c8": ("rl", {"weights": RL, "gate_checks": [1, 2, 3, 4, 5, 6, 7, 8]}, FAMILIES, "RL-1 checked by checks 1-8"),
+    "uniform_c6": (
+        "rl",
+        {"weights": "uniform", "gate_checks": [1, 2, 3, 4, 5, 6]},
+        ["T5", "T6"],
+        "the untrained policy checked by checks 1-6 only",
+    ),
+    "uniform_c8": (
+        "rl",
+        {"weights": "uniform", "gate_checks": [1, 2, 3, 4, 5, 6, 7, 8]},
+        ["T5", "T6"],
+        "the untrained policy checked by checks 1-8",
+    ),
+    "replan_rl": (
+        "rl",
+        {"weights": RL, "mode": "chathtn"},
+        FAMILIES,
+        "full replanning that asks RL-1 where the library has no method, verified by checks 1-6",
+    ),
+    "replan_rl_full": (
+        "rl",
+        {"weights": RL, "mode": "chathtn", "chathtn_full": True},
+        FAMILIES,
+        "full replanning that asks RL-1 where the library has no method, verified by all checks",
+    ),
     # schedulers under the complete system
     "s_short": ("rl", FULL | {"solve_limit": 0.25}, ALL, "scheduler: CP-SAT with an eighth of the time limit"),
     "s_fcfs": ("rl", FULL | {"schedule": "fcfs"}, ALL, "scheduler: first come, first served"),

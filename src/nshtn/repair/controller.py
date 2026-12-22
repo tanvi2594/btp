@@ -47,7 +47,7 @@ from nshtn.repair.ladder import Ladder, LadderConfig, LadderOutcome
 from nshtn.repair.monitor import Outcome
 from nshtn.repair.proposal import Rejection
 from nshtn.repair.proposers.base import Proposer
-from nshtn.repair.proposers.chathtn import VERIFIER, ChatHTNFiller
+from nshtn.repair.proposers.chathtn import VERIFIER
 from nshtn.repair.splice import Splice, assume_routed, splice
 from nshtn.repair.validator import FORMAT_ONLY, CheckFn, GapContext, Validator, ValidatorConfig
 from nshtn.sim.engine import Engine, EpisodeResult, Fixed
@@ -124,6 +124,13 @@ class RepairConfig:
     # positioned for that task are neither free nor released in the planning state, and a task
     # such as loading cannot be planned again (the false refusal of T5 seed 26).
     keep_under_way: bool = False
+    # Review of the paper draft (PLAN.md A79): the proposer's output passes a validator with only
+    # these checks instead of all of them (6: the operator model; 8: and records and deadlines);
+    # the full validator still judges it in the background (the shadow verdict). Rungs 1-4 and
+    # learned methods keep the full validator, as in the "no validation" ablation.
+    gate_checks: tuple[int, ...] | None = None
+    # the ChatHTN-style baseline (mode "chathtn") verified by all checks instead of checks 1-6
+    chathtn_full: bool = False
 
 
 class _Site:
@@ -747,7 +754,13 @@ class RepairController:
         self.cfg = cfg
         self.proposer = proposer
         self.validator = Validator(cfg.validator)
-        self.gate = Validator(FORMAT_ONLY) if cfg.naive else None
+        self.gate = (
+            Validator(FORMAT_ONLY)
+            if cfg.naive
+            else Validator(ValidatorConfig(enabled=frozenset(cfg.gate_checks)))
+            if cfg.gate_checks
+            else None
+        )
         self.records: list[dict[str, Any]] = []
         self.proposer_calls = 0
         self.repair_actions: set[str] = set()  # actions that entered the plan as repairs
@@ -1018,13 +1031,13 @@ class RepairController:
         """The planning-time gap-filling baseline (``proposers/chathtn.py``)."""
         engine, filler, ladder = self.engine, self.proposer, self.cfg.ladder
         record: dict[str, Any] = dict(trigger=kind, cause=reason, owner=owner, proposer_calls=0, repair=[])
-        verifier = Validator(VERIFIER)
+        verifier = self.validator if self.cfg.chathtn_full else Validator(VERIFIER)
         fills: list[FixedRepair] = []
         shadows: list[int | None] = []
         rejected: list[int] = []
         site = _Site(self, owner, (), {step}, at_gap=state)
         replanned = site.replan_all()
-        while isinstance(replanned, Rejection) and isinstance(filler, ChatHTNFiller) and len(fills) < 4:
+        while isinstance(replanned, Rejection) and hasattr(filler, "fill") and len(fills) < 4:
             gap = site.bank_gap(fills)
             if gap is None or gap.task is None:
                 break
@@ -1060,7 +1073,8 @@ class RepairController:
             replanned = Rejection(check_id=10, message="full replanning finds the same plan again")
         if isinstance(replanned, Splice):
             self.repair_actions |= {str(a) for f in fills for a in f.actions}
-            record.update(outcome="filled_replan" if fills else "full_replan", rung="llm" if fills else "planner")
+            by = "llm" if getattr(filler, "name", "") == "chathtn" else "proposer"
+            record.update(outcome="filled_replan" if fills else "full_replan", rung=by if fills else "planner")
             self._record(**record, status="admitted")
             return replanned.plan, replanned.index_map, "full replan with model decompositions"
         self._record(**record, outcome="safe_stop", report=f"stopped safely: {replanned.message}")

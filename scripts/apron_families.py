@@ -33,7 +33,7 @@ from nshtn.llm.rag import RagSettings
 from nshtn.paths import config_dir, domain_config_dir
 from nshtn.repair.compiler import install
 from nshtn.repair.proposal import Proposal
-from nshtn.repair.proposers.chathtn import ChatHTNFiller
+from nshtn.repair.proposers.chathtn import ChatHTNFiller, ProposerFiller
 from nshtn.repair.proposers.llm import LLMProposer
 from nshtn.repair.proposers.search import ReferenceProposer, SearchProposer
 from nshtn.repair.recorder import CaseRecorder
@@ -139,6 +139,8 @@ def run_one(
         weights = opts["weights"]
         policy = LinearPolicy() if weights == "uniform" else LinearPolicy.load(Path(weights))
         proposer = RLProposer(policy, domain, seed=seed)
+        if opts.get("mode") == "chathtn":  # full replanning that asks RL-1 where the library has no method
+            proposer = ProposerFiller(proposer)
     elif proposer_name == "search_budget":  # H5: search over the whole library at the LLM's time budget
         budget = opts.get("search_budget") or {"node_budget": 20000}
         proposer = SearchProposer(
@@ -184,6 +186,10 @@ def run_one(
             for k in ("mode", "naive", "node_budget", "joint", "late", "fallback_replan", "keep_under_way")
             if opts.get(k) is not None
         }
+        if opts.get("gate_checks"):
+            overrides["gate_checks"] = tuple(opts["gate_checks"])
+        if opts.get("chathtn_full"):
+            overrides["chathtn_full"] = True
         ep = run_episode(
             cfg,
             seed,

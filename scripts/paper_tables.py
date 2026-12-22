@@ -459,7 +459,9 @@ def llmtests(test: Path) -> Rows | None:
     }
     for key, c in res["llm_all_families"]["comparisons"].items():
         a, b = key.split(" vs ")
-        if not {a, b} & (primary | second) or {a, b} & ({"qwen_rag", "qwen_naive", "qwen_plain", "qwen_plain_naive", "uniform"} - second):
+        if not {a, b} & (primary | second) or {a, b} & (
+            {"qwen_rag", "qwen_naive", "qwen_plain", "qwen_plain_naive", "uniform"} - second
+        ):
             continue  # second-model arms run on T5 and T6 only are in the T5/T6 table
         low, high = c.get("seed_ci_pp") or c["ci_pp"]
         pair = f"{names.get(a, a).replace('**', '')} / {names.get(b, b).replace('**', '')}"

@@ -24,7 +24,7 @@ from nshtn.families import load_families
 from nshtn.llm.client import Completion, load_llm_settings
 from nshtn.paths import domain_config_dir
 from nshtn.repair.proposal import Proposal
-from nshtn.repair.proposers.chathtn import ChatHTNFiller
+from nshtn.repair.proposers.chathtn import ChatHTNFiller, ProposerFiller
 from nshtn.repair.proposers.fault_injector import EXPECTED_CHECK
 from nshtn.repair.proposers.search import ReferenceProposer
 from nshtn.repair.settings import load_repair_settings
@@ -187,3 +187,24 @@ def test_the_chathtn_baseline_asks_about_a_task_whose_step_is_forbidden() -> Non
     assert asked and f"transit({ep.target})" in asked[0]
     assert "technical_release" in asked[0] and "cannot run: rule C6" in asked[0]
     assert ep.result.repairs[-1]["proposer_calls"] == len(asked)
+
+
+@pytest.mark.timeout(900)
+def test_a_validator_with_fewer_checks_gates_the_proposer_and_records_the_full_verdict() -> None:
+    """A79: with only checks 1-6 the proposer's output passes that gate; the full validator's
+    verdict is recorded beside it, and an admissible repair is placed as with all checks."""
+    ep = episode("T5", proposer=reference(), repair_overrides={"gate_checks": (1, 2, 3, 4, 5, 6)})
+    assert ep.result.status == "completed", ep.result.reason
+    used = [r for r in ep.result.repairs if r.get("rung") == "proposer"]
+    assert len(used) == 1 and used[0].get("gated") is True
+    assert used[0].get("shadow") is None
+
+
+@pytest.mark.timeout(900)
+def test_full_replanning_can_ask_the_systems_own_proposer() -> None:
+    """A79: the ChatHTN-style baseline with a symbolic proposer in place of the model fills the
+    task the library cannot refine and replans the bank around it."""
+    ep = episode("T5", proposer=ProposerFiller(reference()), repair_overrides={"mode": "chathtn"})
+    assert ep.result.status == "completed", ep.result.reason
+    filled = [r for r in ep.result.repairs if r.get("outcome") == "filled_replan"]
+    assert filled and filled[0]["rung"] == "proposer" and filled[0]["proposer_calls"] >= 1

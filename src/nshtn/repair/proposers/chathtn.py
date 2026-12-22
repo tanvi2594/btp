@@ -15,6 +15,7 @@ procedures, the rest of the plan).
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 from nshtn.core.planner import PlanFailure
 from nshtn.llm.client import ChatClient, LLMSettings
@@ -46,16 +47,35 @@ class ChatHTNFiller(LLMProposer):
 
     def fill(self, ctx: GapContext, gap: PlanFailure, feedback: list[Rejection]) -> list[RawProposal]:
         """One answer for the task the planner could not refine (none: the endpoint failed)."""
-        blocked = FailureCertificate(
-            gap_id=ctx.task.id,
-            task_id=ctx.task.id,
-            task_name=ctx.task.name,
-            task_args=list(ctx.task.args),
-            level=0,
-            parent_chain=[t.id for t in gap.parent_chain],
-            state_digest="",
-            methods_tried=[
-                MethodTried(method_id=m.method_id, source=m.source, reason=m.reason) for m in gap.methods_tried
-            ],
-        )
+        blocked = blocked_certificate(ctx, gap)
         return self.ask(build_messages(ctx, blocked, feedback, self.settings.prompt, None, system=SYSTEM), 1)
+
+
+def blocked_certificate(ctx: GapContext, gap: PlanFailure) -> FailureCertificate:
+    """What the planner tried for the task it could not refine (no ladder: the baseline has none)."""
+    return FailureCertificate(
+        gap_id=ctx.task.id,
+        task_id=ctx.task.id,
+        task_name=ctx.task.name,
+        task_args=list(ctx.task.args),
+        level=0,
+        parent_chain=[t.id for t in gap.parent_chain],
+        state_digest="",
+        methods_tried=[MethodTried(method_id=m.method_id, source=m.source, reason=m.reason) for m in gap.methods_tried],
+    )
+
+
+class ProposerFiller:
+    """The same planning-time gap filler with another proposer in place of the language model
+    (the learned policy, RL-1): one answer per call, the next call told the last rejection.
+    Review item 8 of the paper draft: full replanning with access to the system's own proposer."""
+
+    def __init__(self, inner: Any) -> None:
+        self.inner = inner
+        self.name = f"chathtn-{getattr(inner, 'name', 'proposer')}"
+
+    def __getattr__(self, attr: str) -> Any:  # the episode's counters (calls) are the inner proposer's
+        return getattr(self.inner, attr)
+
+    def fill(self, ctx: GapContext, gap: PlanFailure, feedback: list[Rejection]) -> list[RawProposal]:
+        return list(self.inner.propose(ctx, feedback, 1, blocked_certificate(ctx, gap)))[:1]
