@@ -104,6 +104,19 @@ cannot answer a cache miss. The analysis records missing, invalid and error rows
 and reports paired seed-cluster intervals and tests alongside historical methods.
 Do not interpret partial or failed runs as complete journal evidence.
 
+The revision ran these under rate limits as loops (scripts kept with the runs:
+`runs/v33_review/llm_per_arm2.sh` for the main model, `qwen_all.sh`, `qwen_all_naive.sh` and
+`qwen_all_plain.sh` for the second). Each pass first runs `--stored`, which completes every bank
+that asks nothing new without the network, then the same command without it for the banks that
+need a new answer; a refused quota ends the pass and the loop waits. Rows that lost their
+connection are moved aside with `python -I runs/v33_review/set_aside_infra_errors.py <ledgers>`
+and run again by the next pass. The second model was run on the eight families it had not run:
+
+```bash
+uv run --offline python scripts/campaign.py llm --arms qwen_rag --families T1 T2 T3 T4 T7 T8 T9 T10 \
+  --workers 4 --out runs/v33_review/qwen_all --stored   # then again without --stored
+```
+
 ### The runs of the technical revision (Section 4.13 of the report)
 
 Each run was made from a frozen worktree of the branch (`b1edc5e`: CPU campaign and the main

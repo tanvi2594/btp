@@ -349,7 +349,11 @@ def llmall(test: Path) -> Rows | None:
     if not res or not res.get("llm_all_families"):
         return None
     arms = res["llm_all_families"]["arms"]
-    labels = dict(LLM) | {"llm_plain_naive": "qwen4-35b-a3b, neither retrieval nor validation"}
+    labels = dict(LLM) | {
+        "llm_plain_naive": "qwen4-35b-a3b, neither retrieval nor validation",
+        "qwen_rag": "qwen3.8-27b with retrieval (second model, Groq)",
+        "qwen_naive": "qwen3.8-27b with retrieval, no validation",
+    }
     rows = [
         [
             "Arm",
@@ -360,11 +364,22 @@ def llmall(test: Path) -> Rows | None:
             "Invalid repairs executed",
         ]
     ]
-    for a in ("llm_rag", "llm_plain", "llm_naive", "llm_plain_naive", "chathtn"):
+    for a in (
+        "llm_rag",
+        "llm_plain",
+        "llm_naive",
+        "llm_plain_naive",
+        "chathtn",
+        "qwen_rag",
+        "qwen_naive",
+        "qwen_plain",
+    ):
         if a not in arms:
             continue
         x = arms[a]
-        ledger = {(r["family"], r["seed"]): r for r in _ledger(REVIEW / "test" / f"{a}.jsonl")}
+        if a.startswith("qwen") and (x["completed"]["n"] <= 40 or (a == "qwen_plain" and x["completed"]["n"] < 190)):
+            continue  # the second model on T5 and T6 only: its row is in the T5/T6 table
+        ledger = {(r["family"], r["seed"]): r for r in _ledger(REVIEW / "final" / f"{a}.jsonl")}
         valid = [r for r in ledger.values() if r.get("status") in ("completed", "stopped")]
         asking = sum(1 for r in valid if r.get("llm_calls"))
         rows.append(
@@ -378,6 +393,44 @@ def llmall(test: Path) -> Rows | None:
             ]
         )
     return rows
+
+
+def llmcombined(test: Path) -> Rows | None:
+    """The main model's arms with the version 3.3 run's T5 and T6 banks added (earlier evidence, same model):
+    the revision's own row where it ran a bank, else the version 3.3 row. Banks with no initial plan are left out."""
+    import analyse as an  # scripts/ is on the path when this file is run
+
+    rows = [
+        [
+            "Arm (qwen4-35b-a3b)",
+            "Banks: T5 and T6 / other families",
+            "Banks completed (95% CI)",
+            "Flights out in time",
+            "Banks asking the model",
+            "Requests",
+        ]
+    ]
+    labels = dict(LLM)
+    for a in ("llm_rag", "llm_plain", "llm_naive", "chathtn"):
+        old = {(r["family"], r["seed"]): r for r in _ledger(V33 / "test" / f"{a}.jsonl")}
+        new = {(r["family"], r["seed"]): r for r in _ledger(REVIEW / "test" / f"{a}.jsonl")}
+        arm = {k: r for k, r in (old | new).items() if r.get("status") in ("completed", "stopped")}
+        if not new or not arm:
+            continue
+        keys = sorted(arm)
+        d = an.describe(arm, keys)
+        t56 = sum(k[0] in ("T5", "T6") for k in keys)
+        rows.append(
+            [
+                labels.get(a, a),
+                f"{t56} / {len(keys) - t56}",
+                share(d["completed"], True),
+                share(d["flights_in_time"]),
+                f"{sum(1 for r in arm.values() if r.get('llm_calls'))}/{len(keys)}",
+                str(sum(r.get("llm_calls") or 0 for r in arm.values())),
+            ]
+        )
+    return rows if len(rows) > 1 else None
 
 
 def llmtests(test: Path) -> Rows | None:
@@ -394,10 +447,16 @@ def llmtests(test: Path) -> Rows | None:
         ]
     ]
     primary = {"llm_rag", "llm_plain", "llm_naive", "llm_plain_naive", "chathtn"}
+    fam = res["llm_all_families"]["arms"]
+    second = {
+        q
+        for q in ("qwen_rag", "qwen_naive", "qwen_plain")
+        if fam.get(q, {}).get("completed", {}).get("n", 0) > (190 if q == "qwen_plain" else 40)
+    }
     for key, c in res["llm_all_families"]["comparisons"].items():
         a, b = key.split(" vs ")
-        if not {a, b} & primary or {a, b} & {"qwen_rag", "qwen_naive", "qwen_plain", "uniform"}:
-            continue  # the second model ran on T5 and T6 only: its comparisons are in the T5/T6 table
+        if not {a, b} & (primary | second) or {a, b} & ({"qwen_rag", "qwen_naive", "qwen_plain", "uniform"} - second):
+            continue  # second-model arms run on T5 and T6 only are in the T5/T6 table
         low, high = c.get("seed_ci_pp") or c["ci_pp"]
         pair = f"{names.get(a, a).replace('**', '')} / {names.get(b, b).replace('**', '')}"
         rows.append(
@@ -724,6 +783,7 @@ TABLES: dict[str, Callable[[Path], Rows | None]] = {
     "lofo": lofo,
     "cost": cost,
     "llmall": llmall,
+    "llmcombined": llmcombined,
     "llmtests": llmtests,
     "check10": check10,
     "natural": natural,

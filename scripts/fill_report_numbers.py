@@ -49,10 +49,187 @@ def values(tests: int | None) -> dict[str, str]:
         "LLM_SEEDS": seeds,
         "LLM_ASKED": f"{asked} of {len(rag)}",
         "LLM_DONE": f"{done:,}",
-        "CHAT_DONE": str(len(rows("chathtn"))),
+        "CHAT_DONE": str(sum(1 for r in rows("chathtn") if "initial plan failed" not in (r.get("reason") or ""))),
     }
+    out |= second_model() | combined() | main_model() | v33_agreement()
     if tests is not None:
         out["TESTS"] = str(tests)
+    return out
+
+
+def _p(p: float) -> str:
+    import sys
+
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import paper_tables
+
+    return paper_tables.pval(p)
+
+
+def _cmp(c: dict) -> str:
+    low, high = c.get("seed_ci_pp") or c["ci_pp"]
+    return (
+        f"{c['difference_pp']:+.1f} points (95% CI {low:+.1f} to {high:+.1f} over seeds; Holm p = "
+        f"{_p(c.get('p_seed_holm', c.get('p_holm', c['p'])))})"
+    )
+
+
+def main_model() -> dict[str, str]:
+    """The LLM arms on all families: outcomes, requests and the paired comparisons of analysis.json."""
+    res = json.loads((FINAL / "analysis.json").read_text(encoding="utf-8")).get("llm_all_families") or {}
+    arms, comps = res.get("arms") or {}, res.get("comparisons") or {}
+    out: dict[str, str] = {}
+    run = [len(rows(a)) for a in FACTORIAL]
+    out["LLM_RUN"] = "all 200 slots" if min(run) >= 200 else f"{min(run)} to {max(run)} of the 200 slots"
+    left = 1000 - sum(len(rows(a)) for a in (*FACTORIAL, "chathtn"))
+    out["LLM_LEFT"] = f"{left:,}"
+    q_left = sum(max(0, 200 - len(rows(a))) for a in ("qwen_rag", "qwen_naive", "qwen_plain"))
+    out["Q_LEFT"] = f"{q_left} of 600"
+    for arm, tag in (("llm_rag", "MA_RAG"), ("llm_plain", "MA_PLAIN"), ("chathtn", "CH")):
+        if arm in arms:
+            x = arms[arm]
+            valid = [r for r in rows(arm) if r.get("status") in ("completed", "stopped")]
+            out[tag] = f"{x['completed']['k']} of {x['completed']['n']}"
+            out[f"{tag}_FLIGHTS"] = f"{x['flights_in_time']['pct']:.0f}%"
+            out[f"{tag}_ASKED"] = f"{sum(1 for r in valid if r.get('llm_calls'))} of {len(valid)}"
+            out[f"{tag}_REQUESTS"] = str(sum(r.get("llm_calls") or 0 for r in valid))
+            out[f"{tag}_OUTSIDE"] = str(sum(1 for r in valid if r.get("llm_calls") and r["family"] not in ("T5", "T6")))
+    rag = [r for r in rows("llm_rag") if r.get("llm_calls")]
+    if rag:
+        tokens = sum(sum(t) if isinstance(t := r.get("llm_tokens") or 0, list) else t for r in rag)
+        calls = sum(r["llm_calls"] for r in rag)
+        per = sorted((r.get("llm_latency_s") or 0) / r["llm_calls"] for r in rag)
+        out["MA_TOKENS"] = f"{tokens:,}"
+        out["MA_TOK_PER_REQ"] = f"{round(tokens / calls):,}"
+        out["MA_LAT"] = f"{per[len(per) // 2]:.0f} s"
+    for arm, tag in (("llm_naive", "MA_NAIVE_INVALID"), ("llm_plain_naive", "MA_PN_INVALID")):
+        if arm in arms:
+            out[tag] = str(arms[arm]["executed_but_invalid"])
+    factorial = [
+        "llm_rag vs llm_plain",
+        "llm_rag vs llm_naive",
+        "llm_plain vs llm_plain_naive",
+        "llm_naive vs llm_plain_naive",
+    ]
+    present = [comps[k] for k in factorial if k in comps]
+    if present:
+        out["MA_MAXDISC"] = str(max(c["only_a"] + c["only_b"] for c in present))
+    for key, tag in (
+        ("llm_rag vs v3_none", "MA_VS_NONE"),
+        ("qwen_rag vs v3_none", "Q_VS_NONE"),
+        ("llm_rag vs chathtn", "CH_DIFF"),
+    ):
+        if key in comps:
+            out[tag] = _cmp(comps[key])
+    if "llm_rag vs chathtn" in comps:
+        c = comps["llm_rag vs chathtn"]
+        out["CH_ONLY_A"], out["CH_ONLY_B"], out["CH_SEEDS"] = (
+            str(c["only_a"]),
+            str(c["only_b"]),
+            str(c["seed_clusters"]),
+        )
+        holm = c.get("p_seed_holm", c.get("p_holm", c["p"]))
+        out["CH_SIG"] = (
+            "With the seeds as the units the difference holds after the Holm adjustment."
+            if holm < 0.05
+            else "The difference sits in a few seeds, so it does not survive the adjustment."
+        )
+    plain = arms.get("qwen_plain")
+    if plain and plain["completed"]["n"] >= 190:
+        out["Q_PLAIN_SENTENCE"] = (
+            f"Without retrieval it completes {plain['completed']['k']} of {plain['completed']['n']} banks."
+        )
+    elif plain:
+        t56 = sum(1 for r in rows("qwen_plain") if r["family"] in ("T5", "T6") and r.get("status") != "error")
+        out["Q_PLAIN_SENTENCE"] = (
+            f"Without retrieval it has run {plain['completed']['n']} banks so far, only {t56} of them in T5 and T6, "
+            "where the model is asked; the rest were still waiting for the allowance, so that arm is not compared."
+        )
+    return out
+
+
+def combined() -> dict[str, str]:
+    """The main model with the version 3.3 run's T5 and T6 banks added ({tab:r_llmcombined})."""
+    import sys
+
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import paper_tables
+
+    out: dict[str, str] = {}
+    for row in (paper_tables.llmcombined(FINAL) or [])[1:]:
+        tag = {
+            "with retrieval": "M_RAG",
+            "ChatHTN": "M_CHAT",
+            "without retrieval": "M_PLAIN",
+            "no validation": "M_NAIVE",
+        }
+        key = next(
+            (v for k, v in tag.items() if k in row[0] and not (k == "with retrieval" and "no validation" in row[0])),
+            None,
+        )
+        m = re.match(r"(\d+)/(\d+) \((\d+)%", row[2])
+        if key and m:
+            out[key] = f"{m.group(1)} of {m.group(2)}"
+            out[f"{key}_PCT"] = f"{m.group(3)}%"
+    return out
+
+
+def v33_agreement() -> dict[str, str]:
+    """How often the revision repeats the version 3.3 outcome on the T5 and T6 banks both runs contain."""
+    import sys
+
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import paper_tables
+
+    def ledger(path: Path) -> dict:
+        return {(r["family"], r["seed"]): r for r in paper_tables._ledger(path)}
+
+    parts = []
+    for arm, label in (
+        ("llm_rag", "with retrieval"),
+        ("llm_plain", "without retrieval"),
+        ("llm_naive", "without validation"),
+        ("chathtn", "for the ChatHTN-style baseline"),
+    ):
+        old = ledger(paper_tables.V33 / "test" / f"{arm}.jsonl")
+        new = ledger(paper_tables.REVIEW / "test" / f"{arm}.jsonl")
+        ok = ("completed", "stopped")
+        keys = [
+            k
+            for k in old
+            if k[0] in ("T5", "T6") and k in new and old[k].get("status") in ok and new[k].get("status") in ok
+        ]
+        if keys:
+            same = sum(old[k]["status"] == new[k]["status"] for k in keys)
+            parts.append(f"{same} of {len(keys)} {label}")
+    if not parts:
+        return {}
+    listed = ", ".join(parts[:-1]) + " and " + parts[-1] if len(parts) > 1 else parts[0]
+    return {
+        "M_AGREE": "On the T5 and T6 banks both runs contain, the revision repeats the version 3.3 outcome on "
+        f"{listed}."
+    }
+
+
+def second_model() -> dict[str, str]:
+    """The second model (qwen3.8-27b on Groq) on all ten families: T5 and T6 from the version 3.3 run, the
+    other families from the revision (runs/v33_review/qwen_all*)."""
+    res = json.loads((FINAL / "analysis.json").read_text(encoding="utf-8")).get("llm_all_families") or {}
+    arms = res.get("arms") or {}
+    out: dict[str, str] = {}
+    for arm, tag in (("qwen_rag", "Q_RAG"), ("qwen_naive", "Q_NAIVE"), ("qwen_plain", "Q_PLAIN")):
+        if arm not in arms:
+            continue
+        x = arms[arm]
+        done = rows(arm)
+        valid = [r for r in done if r.get("status") in ("completed", "stopped")]
+        out[tag] = f"{x['completed']['k']} of {x['completed']['n']}"
+        out[f"{tag}_N"] = str(x["completed"]["n"])
+        out[f"{tag}_FLIGHTS"] = f"{x['flights_in_time']['pct']:.0f}%"
+        out[f"{tag}_ASKED"] = f"{sum(1 for r in valid if r.get('llm_calls'))} of {len(valid)}"
+        out[f"{tag}_REQUESTS"] = str(sum(r.get("llm_calls") or 0 for r in valid))
+        out[f"{tag}_INVALID"] = str(x["executed_but_invalid"])
+        out[f"{tag}_OUTSIDE"] = str(sum(1 for r in valid if r.get("llm_calls") and r["family"] not in ("T5", "T6")))
     return out
 
 
