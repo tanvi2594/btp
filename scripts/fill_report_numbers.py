@@ -51,7 +51,7 @@ def values(tests: int | None) -> dict[str, str]:
         "LLM_DONE": f"{done:,}",
         "CHAT_DONE": str(sum(1 for r in rows("chathtn") if "initial plan failed" not in (r.get("reason") or ""))),
     }
-    out |= second_model() | combined() | main_model() | v33_agreement()
+    out |= second_model() | combined() | main_model() | v33_agreement() | natural_counts()
     if tests is not None:
         out["TESTS"] = str(tests)
     return out
@@ -208,6 +208,36 @@ def v33_agreement() -> dict[str, str]:
     return {
         "M_AGREE": "On the T5 and T6 banks both runs contain, the revision repeats the version 3.3 outcome on "
         f"{listed}."
+    }
+
+
+def natural_counts() -> dict[str, str]:
+    """Refusals labelled harmless with the unchanged validator ({tab:r_natural}), in all and by check."""
+    import sys
+
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import paper_tables
+
+    by: dict[str, int] = {}
+    for res in (
+        paper_tables._tables() or {},
+        paper_tables.read(paper_tables.REVIEW / "tables_fresh" / "review_tables.json") or {},
+    ):
+        for arm, d in (res.get("validator") or {}).items():
+            if arm.endswith("_fix"):
+                continue
+            for k, v in d["rejections_by_check"].items():
+                if k.endswith("(harmless)"):
+                    by[k.split()[1]] = by.get(k.split()[1], 0) + v
+    if not by:
+        return {}
+    words = {1: "One", 2: "Two", 3: "Three", 4: "Four", 5: "Five", 6: "Six", 7: "Seven", 8: "Eight", 9: "Nine"}
+    c7 = by.get("7", 0)
+    return {
+        "NAT_HARMLESS": str(sum(by.values())),
+        "NAT_C8": str(by.get("8", 0)),
+        "NAT_C7_CAP": words.get(c7, str(c7)),
+        "NAT_C10": str(by.get("10", 0)),
     }
 
 
